@@ -30,6 +30,7 @@ from quant_platform.core.execution.paper.ibkr.workflow_research import (
 )
 from quant_platform.core.execution.paper.ibkr.workflow_state import Ledger
 from quant_platform.core.execution.paper.ibkr.workflow_broker import PaperBroker, execution_gates, order_plan
+from quant_platform.core.execution.paper.ibkr.forward import verify, prepare_decision, record_observation
 
 
 @contextlib.contextmanager
@@ -202,7 +203,11 @@ def main(argv=None):
     parser.add_argument('--account', help='Explicit DU account, required for any order submission.')
     parser.add_argument('--port', type=int, choices=[4002, 7497])
     parser.add_argument('--probe-symbol', default='IEF')
+    parser.add_argument('--freeze-manifest', type=Path, help='Enforce a registered prospective strategy and immutable decisions.')
     args = parser.parse_args(argv)
+    frozen = verify(ROOT, args.freeze_manifest) if args.freeze_manifest else None
+    if frozen and (frozen['profile'] != args.profile or args.command == 'transport-check'):
+        parser.error('Frozen profile must match; transport probes are not forward strategy evidence')
     committing = args.command in {'submit', 'transport-check'} or (args.command == 'daily' and args.submit_paper_orders)
     if committing and (not args.submit_paper_orders or not args.account or not args.account.startswith('DU')):
         parser.error('Submitting requires --submit-paper-orders and --account DU...')
@@ -229,6 +234,9 @@ def main(argv=None):
     summary, report = None, {'command': args.command, 'paper_orders_requested': committing,
                             'started_at_utc': dt.datetime.now(dt.timezone.utc).isoformat()}
     exit_code = 0
+    decision = None
+    if frozen:
+        report['freeze_id'] = frozen['freeze_id']
     try:
         with exclusive_run(ROOT / 'data/live/ibkr_workflow/workflow.lock'):
             if args.refresh:
@@ -253,7 +261,14 @@ def main(argv=None):
                 for name, expected in summary['provenance']['source_sha256'].items():
                     if digest(directory / name) != expected:
                         raise ValueError('Source cache changed; rerun research before brokerage operations')
-            if args.command != 'research':
+            due = True
+            if frozen and args.command in {'daily', 'preview', 'submit'}:
+                decision = prepare_decision(ROOT, frozen, summary, pd.read_csv(output / 'latest_signals.csv'),
+                                            create=args.command == 'daily')
+                due = decision is not None
+                if not due:
+                    report['status'] = 'weekly_rebalance_not_due'
+            if args.command != 'research' and due:
                 ledger = Ledger(ROOT / 'data/live/ibkr_workflow/ledger.sqlite3')
                 try:
                     with PaperBroker(cfg.ib) as broker:
@@ -314,6 +329,8 @@ def main(argv=None):
                             report['status'] = 'unresolved_order_requires_review'
                             exit_code = 2
                 finally:
+                    if frozen:
+                        record_observation(ROOT, frozen, decision, report, ledger)
                     ledger.close()
     except Exception as exc:
         # Account IDs never belong in shareable reports or console output.
@@ -324,6 +341,8 @@ def main(argv=None):
         report['status'] = 'failed'
         exit_code = 2
     report['finished_at_utc'] = dt.datetime.now(dt.timezone.utc).isoformat()
+    if frozen:
+        record_observation(ROOT, frozen, decision, report)
     stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     write_json(output / f'{args.command}_{stamp}.json', report)
     write_json(output / 'latest_broker_report.json', report)

@@ -141,10 +141,17 @@ def generate_trades(
 
     valid_price = trades["price"].gt(0) & trades["price"].notna()
     requested = np.zeros(len(trades), dtype=float)
-    requested[valid_price.to_numpy()] = np.floor(
+    share_gaps = (
         trades.loc[valid_price, "notional_trade"]
         / trades.loc[valid_price, "price"]
     )
+    # Repeated dollar marking may turn a full exit of N shares into N-epsilon.
+    # Only restore near-integer full exits; ordinary target sizing stays floored.
+    nearest = np.rint(share_gaps)
+    full_exit = trades.loc[valid_price, "weight_to"].eq(0)
+    share_gaps = share_gaps.where(
+        ~(full_exit & np.isclose(share_gaps, nearest, rtol=1e-12, atol=1e-12)), nearest)
+    requested[valid_price.to_numpy()] = np.floor(share_gaps)
     trades["requested_shares"] = requested
     trades["shares"] = requested
     trades["fill_status"] = "filled"

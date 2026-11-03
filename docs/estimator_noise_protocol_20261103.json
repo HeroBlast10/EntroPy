@@ -1,0 +1,23 @@
+{
+  "registered_at_utc": "2026-11-03T10:23:14.276817+00:00",
+  "seed": 17,
+  "replications": 2000,
+  "windows": [
+    60,
+    252
+  ],
+  "ar_coefficients": [
+    0.0,
+    0.1
+  ],
+  "design": "Stationary unit-variance Gaussian AR(1); paired innovations across phi, independent paths.",
+  "estimand": "(mean at phi=0.1 - mean at phi=0) / SD at phi=0, separately per window/estimator.",
+  "hypothesis": "Longer windows increase absolute standardized response to phi=0.1.",
+  "decision_rule": "Descriptive paired Monte Carlo intervals; retain all four outcomes, no parameter search.",
+  "scope": "Estimator sensitivity only; neither market predictability nor trading profitability.",
+  "source_sha256": {
+    "scripts/study_estimator_noise.py": "b6be4e5a97e5b3aaa1183f06589bfff315586de5b9f9ad6c97f342f323743b96",
+    "quant_platform/core/signals/time_series/entropy_hurst.py": "4cadf7c9e6eee6b804d081de05db367aac919e1674d57ddfea15c937d109caa0"
+  },
+  "protocol_id": "52ac4a4ef39b683b5a301b8993af4c688f0cbfb753ac83224819cf87e27f0107"
+}

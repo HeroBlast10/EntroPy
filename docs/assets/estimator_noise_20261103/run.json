@@ -1,0 +1,10 @@
+{
+  "protocol_id": "52ac4a4ef39b683b5a301b8993af4c688f0cbfb753ac83224819cf87e27f0107",
+  "completed_at_utc": "2026-11-03T10:23:18.154862+00:00",
+  "packages": {
+    "numpy": "1.26.4",
+    "pandas": "2.2.2",
+    "numba": "0.60.0"
+  },
+  "summary_sha256": "8f768d7e36d170bf34741ebc2506f693d5388988b7bcb5ca535a4556a6ccc528"
+}
