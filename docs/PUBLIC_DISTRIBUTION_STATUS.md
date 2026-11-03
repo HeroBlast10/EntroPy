@@ -29,25 +29,30 @@ unchanged, but registration and source identity are new.
 
 ## Local checks
 
-The retained public suite passed 430 tests; a further targeted run passed
-24 tests, including the two new distribution-boundary regressions. The new
+The final public suite passed **432 tests** from a separate clean snapshot,
+including the two new distribution-boundary regressions. The new
 package cannot import the excluded model backends, and the public factor
 walk-forward join rejects unknown eligibility. The public rebuild dry run
 contains only dataset, factors, evaluation and backtest stages. Documentation
 links and retained text/notebook sources were scanned for removed references.
 
-Final package and full-suite validation are also run from a separate fresh
-public snapshot, without the original Git history or generated build cache.
+The package was built without the original Git history or generated build
+cache. Excluded paths were absent from the wheel and source archive, and no
+images from the isolated notebook appeared in the retained public notebooks.
 
 ## Repository history
 
 Removing a file from a new commit does not remove it from older commits,
-branches, tags, existing clones or copies. The development repository retains
-its history privately for recovery. A separate public source snapshot is
-prepared with fresh history so that it contains only the sanitized tree.
-It has not been pushed to replace the existing remote repository.
+branches, tags, existing clones or copies. Original development history is
+retained privately for recovery. A fresh source snapshot and a second candidate
+with filtered engineering history were prepared and checked.
 
-Replacing existing remote branches/tags requires a deliberate publication
-operation, with collaborators and old references accounted for. Until that
-operation is performed, this local cleanup is not a claim that previously
-published copies have been erased.
+After explicit owner confirmation, candidate `a661b37` replaced remote `main`
+and the old development branch was deleted in one atomic update with exact
+expected-ref leases. A new remote clone matched the tested public tree. The
+filtered history retained 41 commits before this status update; 521 historical
+text blobs were scanned for identified restricted references. Workspace `main`
+now follows the sanitized remote.
+
+This removes identified material from the published branch histories. It does
+not erase other people's clones, external caches or forks.
