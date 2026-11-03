@@ -56,3 +56,17 @@ now follows the sanitized remote.
 
 This removes identified material from the published branch histories. It does
 not erase other people's clones, external caches or forks.
+
+## Temporary access restriction
+
+The repository was temporarily made **private** after owner approval. Anonymous
+repository metadata returned 404, but a removed file's old raw URL still
+returned 200, including a fresh query-string request. No response body was
+downloaded during these checks. History isolation and privatization therefore
+do not establish complete cache/object removal.
+
+A private Support request draft records the old references and observed
+statuses without republishing their links here. It has not been submitted.
+Republishing is deferred while GitHub's retained-object/cache handling remains
+unresolved. GitHub documents this distinction in its
+[sensitive-data removal guide](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository#fully-removing-the-data-from-github).
