@@ -49,7 +49,8 @@ trades. A registration alone does not establish performance.
 
 See the [protocol](docs/FORWARD_PAPER_PROTOCOL.md) for verification, scheduling
 and explicit paper-account commands. The scheduled entry is read-only: it
-refreshes data and observes the broker without submitting orders. An interactive
+refreshes data for weekly decisions and reconciles saved sessions before the
+open and after the close, without submitting orders. An interactive
 Gateway login, current data and existing account/market-data gates are required.
 
 ## Repository workflow

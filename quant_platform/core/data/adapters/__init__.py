@@ -1,1 +1,0 @@
-"""Market-specific data adapters."""

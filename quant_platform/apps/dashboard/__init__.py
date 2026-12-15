@@ -1,1 +1,0 @@
-"""Signal Lab interactive dashboard."""

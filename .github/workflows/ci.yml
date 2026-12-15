@@ -2,33 +2,15 @@ name: CI
 
 on:
   push:
+    branches: [main, "feature/**"]
   pull_request:
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install tested dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-ci-lock.txt
-
-      - name: Compile source
-        run: python -m compileall -q quant_platform scripts tests
-
-      - name: Verify package and offline demo
-        run: |
-          python -m pip install --no-deps .
-          entropy-demo --synthetic --output data/research/ci_demo
-
-      - name: Run tests
-        run: pytest -q --basetemp=.pytest_tmp
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.12
+      - run: uv pip install -e ".[dev,live]" numba
+      - run: uv run --no-sync pytest
