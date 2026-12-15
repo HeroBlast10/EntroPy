@@ -1,9 +1,9 @@
 # Finite-window noise in EntroPy's entropy and Hurst estimators
 
 Date: 2026-11-03. This is a simulation note about the existing estimators, not a
-new trading strategy. Code: [`study_estimator_noise.py`](../scripts/study_estimator_noise.py).
-The [protocol](estimator_noise_protocol_20261103.json) was written before this
-run; its ID and timestamps are preserved in the [run metadata](assets/estimator_noise_20261103/run.json).
+new trading strategy. Code: [`study.py`](study.py).
+The [protocol](protocol_20261103.json) was written before this
+run; its ID and timestamps are preserved in the [run metadata](run_20261103.json).
 The previous Claude conversation had already reported an exploratory 60-day
 simulation. This registration therefore records a reproducible follow-up and
 the 252-session comparison; it is not an untouched first test of the 60-day idea.
@@ -65,7 +65,7 @@ standard deviation. This distinction matters when proposing longer windows.
 The Hurst mean on independent noise also varied substantially with window
 length, so fixed thresholds would need calibration to the implemented estimator.
 
-The [complete summary](assets/estimator_noise_20261103/summary.csv) retains paired
+The [complete summary](summary.csv) retains paired
 Monte Carlo standard errors and normal-approximation 95% intervals for all four
 mean shifts. Those intervals describe simulation error of the paired mean,
 not confidence intervals for market alpha or for an individual Hurst estimate.

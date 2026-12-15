@@ -1,99 +1,98 @@
 # EntroPy
 
-Cost-aware equity factor research and an auditable ETF paper workflow.
+A preregistered, beta-hedged S&P 500 equity book, researched on point-in-time CRSP and traded
+weekly at Interactive Brokers with market-on-close orders.
 
-[Public research memo](docs/RESEARCH_MEMO_2026-11.md) · [中文](README.zh-CN.md) ·
-[Forward protocol](docs/FORWARD_PAPER_PROTOCOL.md) · [Distribution status](docs/PUBLIC_DISTRIBUTION_STATUS.md)
+The question is narrow on purpose: can a $15,000 account with whole shares and retail IBKR
+costs earn a positive net return from three published, price-only anomalies, and how closely
+does live execution track the model? Signal definitions come from the original papers. The
+spec and the research code were hashed and committed before any real-data backtest, and the
+research CLI refuses to run if either hash changes.
 
-[![CI](https://github.com/HeroBlast10/EntroPy/actions/workflows/ci.yml/badge.svg)](https://github.com/HeroBlast10/EntroPy/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+<!-- RESULTS:START -->
+**Results:** pending the single preregistered run (`python -m entropy research`).
+<!-- RESULTS:END -->
 
-## Run a public example
+## Strategy (frozen in [`config/strategy.yaml`](config/strategy.yaml))
 
-```bash
-pip install ".[demo]"
-entropy-demo
-# Offline accounting smoke test, explicitly synthetic:
-entropy-demo --synthetic --output data/research/demo_smoke
+| | |
+|---|---|
+| Universe | S&P 500 members at the signal date (CRSP spells in research, iShares IVV holdings live); entry only if $10 ≤ close ≤ $250 |
+| Signals | residual momentum (Blitz, Huij & Martens 2011; daily CAPM residuals, 12-1 months); 52-week high (George & Hwang 2004) on a total-return index; low volatility (−σ over 252 days) |
+| Composite | mean of cross-sectional percentile ranks; any missing signal → ineligible |
+| Book | 15 names, buy rank ≤ 15, hold until rank > 45; 0.80 × NAV equally split, whole shares, trades < $150 skipped |
+| Hedge | short SPY against Σ β·MV with β = 0.6·OLS β(252d) + 0.4; re-hedge outside a ±5% NAV band |
+| Timing | signal at the week's last close, execution at the next session's close (MOC live) |
+| Costs | IBKR Pro tiered + pass-through fees, SEC fee, SPY borrow 0.3%/yr, 30% withholding on long dividends, short pays full dividends, √-impact vs 10% of ADV, no interest on cash |
+
+## Research protocol ([`research/PREREGISTRATION.md`](research/PREREGISTRATION.md))
+
+One run, 2001–2025 at $15k, reports:
+- net Sharpe with its Lo (2002) standard error, and the Newey-West t on weekly returns;
+- stresses at 2× costs and +5 bps slippage;
+- three sub-periods;
+- a 12-cell sensitivity grid that is reported and never selected, which feeds the deflated
+  Sharpe ratio;
+- an AUM sweep from $5k to $1B;
+- FF5 + momentum attribution with HAC errors.
+
+The gate for full-size live trading is fixed in advance: Sharpe ≥ 0.30, NW t ≥ 1.5, positive
+in ≥ 2 of 3 sub-periods, and Sharpe > 0 at 2× costs. Every post-registration change is logged
+in [`research/DEVIATIONS.md`](research/DEVIATIONS.md).
+
+## Live loop ([`docs/RUNBOOK.md`](docs/RUNBOOK.md))
+
+```
+plan  ──► live/decisions/<asof>.json  ──► git commit/push  ──► submit (pre-open, MOC)  ──► reconcile (Flex)  ──► report
 ```
 
-The example downloads free Yahoo daily data for eight current ETFs and reuses
-the existing momentum pilot. It writes prices, actual modeled trades, daily
-cash/NAV and input hashes. Download failure stops the example; synthetic data
-is used only with the explicit flag. PyTorch is an optional extra.
+- **Same decision code:** `plan` calls the same `compute_scores` and `build_targets` as the
+  backtest, and a test pins live targets to the backtest's trades for the same date.
+- **Committed decisions:** each decision file carries a SHA-256 of its contents. `submit`
+  refuses an uncommitted or edited file, and every order's `orderRef` is
+  `entropy-<hash12>`.
+- **Pre-trade checks:** positions unchanged since `plan`, correct execution day, before the
+  MOC cutoff (15:50 ET, 12:50 on early closes), order ≤ 15% NAV, name ≤ 10% NAV,
+  gross ≤ 170% NAV.
+- **Safe submission:** paper-only unless `--live`, all-or-nothing, and idempotent.
+- **Reconciliation:** the Flex Web Service statement is the record of fills, commissions, cash
+  and NAV, kept in a SQLite ledger. Each rebalance reports fill vs official close (bps) and
+  commission vs model.
 
-This is an educational historical replay on retrospectively adjusted prices.
-It is not a point-in-time historical universe or a forward broker record.
+## Layout
 
-## Public scope
-
-- Price/fundamental data contracts and historical identity utilities.
-- Classic momentum, volatility, liquidity, value/quality and time-series factors.
-- Linear factor combinations, quantile portfolios and constrained optimization.
-- Stateful execution accounting, transaction costs, risk and benchmark analytics.
-- Factor evaluation and rolling out-of-sample sanity checks.
-- An ETF paper pilot with durable intents, execution deduplication and account reconciliation.
-
-Restricted research implementations, their dependent experiments, reports,
-notebooks and settings are excluded from this distribution. They are not exposed
-through imports, the public rebuild command or the package wheel. Results from
-those implementations are not presented as reproducible public evidence.
-
-## Prospective paper protocol
-
-The public ETF pilot freezes its eight-symbol universe, settings and source
-hashes. Weekly decisions must be recorded before the first exchange session of
-the week opens, using a signal close after registration. Missing decisions
-cannot be backfilled. Broker fills and commissions are separate from model
-trades. A registration alone does not establish performance.
-
-See the [protocol](docs/FORWARD_PAPER_PROTOCOL.md) for verification, scheduling
-and explicit paper-account commands. The scheduled entry is read-only: it
-refreshes data for weekly decisions and reconciles saved sessions before the
-open and after the close, without submitting orders. An interactive
-Gateway login, current data and existing account/market-data gates are required.
-
-## Repository workflow
-
-```bash
-# Full local research environment; optional components have separate extras.
-pip install ".[demo,ml,ibkr,viz,dev]"
-
-python scripts/build_dataset.py
-python scripts/build_factors.py --evaluate
-python scripts/build_portfolio.py --signal MOM_12_1M
-python scripts/run_backtest.py
-python scripts/generate_report.py --signal MOM_12_1M
-
-# Public legacy factor stages only; downloads are off by default.
-python scripts/reproduce_all.py --dry-run
+```
+entropy/
+  config.py          frozen dataclasses, YAML loader, spec hash
+  signals.py         registry + three signals + composite
+  portfolio.py       hysteresis selection, whole-share sizing, beta hedge (shared by backtest and live)
+  costs.py           IBKR commission, fees, √-impact
+  backtest.py        daily share/cash ledger, t+1 close execution
+  evaluation.py      Sharpe SE, Newey-West t, deflated Sharpe, HAC attribution
+  research.py        the preregistered run and its hash checks
+  data/              CRSP (research), IVV universe + IBKR bars (live), XNYS calendar, Panel
+  live/              decisions and checks, broker guard, Flex, ledger, reconcile, weekly pipeline
+research/            preregistration, deviations, committed result summaries, estimator-noise appendix
+live/                committed decision files and reconcile tables
+docs/                RUNBOOK.md, RESEARCH_REPORT.md, LIVE_LOG.md
 ```
 
-Large data and generated results stay under ignored `data/`. Licensed WRDS
-products require the owner's entitlement and are not distributed. A clean
-checkout does not include private research or the local broker ledger.
-
-## Verification and documentation
+## Reproduce
 
 ```bash
-python -m pytest -q --basetemp=.pytest_tmp
-python -m compileall -q quant_platform scripts tests
+uv sync --extra research --extra live --extra dev
+uv run pytest
+uv run python -m entropy pull-crsp          # WRDS licence required; data stays in data/crsp (git-ignored)
+uv run python -m entropy research           # refuses to run if the spec or code hash changed
 ```
 
-The public suite excludes tests belonging to restricted components; its count
-is independent of historical full private-suite counts. Current acceptance is
-recorded in [distribution status](docs/PUBLIC_DISTRIBUTION_STATUS.md).
+## History
 
-- [Estimator-noise experiment](docs/ESTIMATOR_NOISE_2026-11.md): actual kernels on registered synthetic Gaussian paths.
-- [Core backtest exercise](docs/CORE_BACKTEST_EXERCISE.md): inputs and a checker for a human-written implementation.
-- [Data dictionary](docs/data_dictionary.md).
-- [Factor dictionary](docs/factor_dictionary_beginner.md).
-- [Portfolio dictionary](docs/portfolio_dictionary.md).
-- [Trading dictionary](docs/trading_dictionary.md).
-- [IBKR workflow](docs/ibkr_workflow.md).
+v1 was a broad factor-research platform with an ETF paper pilot. It is preserved at tag
+`v1.0-research-freeze-r3`; its estimator-noise simulation is kept as
+[an appendix](research/appendix_estimator_noise/ESTIMATOR_NOISE.md). v2 replaces it with
+the single strategy above in about 3.2k lines of Python, including tests (v1 had 43.7k).
 
-The compact factor risk model is not a commercial Barra implementation.
-Current-symbol pilots retain selection and survivorship bias historically;
-financial publication alignment does not establish historical vendor vintages.
-Synthetic tests, historical replays and broker observations answer different
-questions and are labeled separately.
+## License
+
+See [LICENSE](LICENSE).
