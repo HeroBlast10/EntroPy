@@ -8,7 +8,9 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -22,6 +24,21 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _query(conn: Any, sql: str, date_cols: Sequence[str] = ()) -> pd.DataFrame:
+    """Run ``sql`` on a DBAPI connection. Bypasses ``pd.read_sql`` because wrds pins
+    SQLAlchemy<2, whose connections pandas>=3 no longer accepts."""
+    cur = conn.cursor()
+    try:
+        cur.execute(sql)
+        cols = [d[0] for d in cur.description]
+        df = pd.DataFrame.from_records(cur.fetchall(), columns=cols)
+    finally:
+        cur.close()
+    for c in date_cols:
+        df[c] = pd.to_datetime(df[c])
+    return df
+
+
 def pull(out_dir: Path = DEFAULT_DIR, start: str = "1997-01-01", end: str = "2025-12-31",
          member_since: str = "1998-01-01", username: str | None = None) -> dict:
     """Pull members, daily rows for every PERMNO that was a member on or after
@@ -31,16 +48,18 @@ def pull(out_dir: Path = DEFAULT_DIR, start: str = "1997-01-01", end: str = "202
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     db = wrds.Connection(wrds_username=username) if username else wrds.Connection()
+    raw = db.connection.connection  # DBAPI (psycopg2) connection under the SQLAlchemy wrapper
     try:
         ff_sql = "SELECT date, mktrf, smb, hml, rmw, cma, rf{umd} FROM ff.fivefactors_daily{join} " \
                  f"WHERE date BETWEEN '{start}' AND '{end}'"
         try:
-            ff = db.raw_sql(ff_sql.format(umd=", umd", join=""), date_cols=["date"])
+            ff = _query(raw, ff_sql.format(umd=", umd", join=""), date_cols=["date"])
         except Exception:  # noqa: BLE001 - momentum lives in ff.factors_daily on some vintages
-            ff = db.raw_sql(ff_sql.format(umd=", m.umd", join=" JOIN ff.factors_daily m USING (date)"),
+            raw.rollback()
+            ff = _query(raw, ff_sql.format(umd=", m.umd", join=" JOIN ff.factors_daily m USING (date)"),
                             date_cols=["date"])
-        members = db.raw_sql(
-            "SELECT permno, mbrstartdt AS start, mbrenddt AS end FROM crsp_a_indexes.dsp500list_v2",
+        members = _query(
+            raw, "SELECT permno, mbrstartdt AS start, mbrenddt AS end FROM crsp_a_indexes.dsp500list_v2",
             date_cols=["start", "end"])
         members = members[members["end"] >= pd.Timestamp(member_since)].reset_index(drop=True)
         permnos = sorted(set(members["permno"].astype(int)) | {SPY_PERMNO})
@@ -48,8 +67,8 @@ def pull(out_dir: Path = DEFAULT_DIR, start: str = "1997-01-01", end: str = "202
         chunks = []
         for year in range(int(start[:4]), int(end[:4]) + 1):
             lo, hi = max(start, f"{year}-01-01"), min(end, f"{year}-12-31")
-            chunks.append(db.raw_sql(
-                "SELECT permno, dlycaldt AS date, dlyprc AS prc, dlyret AS ret, dlyretx AS retx, "
+            chunks.append(_query(
+                raw, "SELECT permno, dlycaldt AS date, dlyprc AS prc, dlyret AS ret, dlyretx AS retx, "
                 f"dlyvol AS vol FROM crsp.dsf_v2 WHERE permno IN ({ids}) "
                 f"AND dlycaldt BETWEEN '{lo}' AND '{hi}'", date_cols=["date"]))
         daily = pd.concat(chunks, ignore_index=True)
