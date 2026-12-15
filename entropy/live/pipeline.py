@@ -201,3 +201,31 @@ def flex_credentials() -> tuple[str, str]:
     if not token or not query:
         raise RuntimeError("set IBKR_FLEX_TOKEN and IBKR_FLEX_QUERY_ID in the environment")
     return token, query
+
+
+def run_consistency(cfg: Config, broker: Broker, crsp_dir: Path, years: int = 6, months: int = 12,
+                    out: Path = Path("research/results/consistency.csv")) -> bool:
+    """Preregistered pre-live check: CRSP vs IBKR composites over the last ``months`` of CRSP."""
+    from entropy.data import crsp, ibkr_bars
+    from entropy.data.calendar import weekly_signal_dates
+    from entropy.data.crsp_names import symbol_map
+    from entropy.live.consistency import compare_sources, consistency_passes
+    from entropy.live.panel import build_live_panel
+
+    research = crsp.load_panel(crsp_dir)
+    names = pd.read_parquet(Path(crsp_dir) / "names.parquet")
+    end = research.dates[-1]
+    weeks = weekly_signal_dates(research.dates)
+    dates = weeks[weeks > end - pd.DateOffset(months=months)]
+    in_window = research.member.loc[dates].any()
+    mapping = {p: s for p, s in symbol_map(names, end).items() if p in in_window.index and in_window[p]}
+    bars = ibkr_bars.fetch(broker.ib, sorted(set(mapping.values()) | {HEDGE}), years=years)
+    live = build_live_panel(bars["adj"], bars["raw"], bars["volume"], list(mapping.values()), market=HEDGE)
+    table = compare_sources(research, live, mapping, dates, cfg.signals)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(out, float_format="%.4f")
+    ok = consistency_passes(table)
+    log.info("consistency over %d weeks, %d mapped names: median Spearman %.3f, median top-15 overlap %.0f -> %s",
+             len(table), len(mapping), table["spearman"].median(), table["topk_overlap"].median(),
+             "PASS" if ok else "FAIL")
+    return ok

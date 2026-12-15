@@ -20,9 +20,12 @@ PREREG = Path("research/PREREGISTRATION.json")
 
 def cmd_pull_crsp(a: argparse.Namespace) -> int:
     from entropy.data import crsp
+    from entropy.data.crsp_names import pull_names
 
-    manifest = crsp.pull(Path(a.data), a.start, a.end, username=a.username)
-    log.info("pulled %s", json.dumps(manifest["rows"]))
+    if not a.names_only:
+        manifest = crsp.pull(Path(a.data), a.start, a.end, username=a.username)
+        log.info("pulled %s", json.dumps(manifest["rows"]))
+    log.info("ticker spells: %d rows", len(pull_names(Path(a.data), username=a.username)))
     return 0
 
 
@@ -94,6 +97,14 @@ def cmd_report(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_consistency(a: argparse.Namespace) -> int:
+    from entropy.live.pipeline import run_consistency
+
+    with _broker(a) as broker:
+        ok = run_consistency(load_config(a.config), broker, Path(a.data), years=a.years)
+    return 0 if ok else 1
+
+
 def _broker_args(s: argparse.ArgumentParser) -> None:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=4002, help="4002 paper gateway (default), 4001 live gateway")
@@ -111,6 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--end", default="2025-12-31")
     s.add_argument("--username", default=os.environ.get("WRDS_USERNAME"),
                    help="WRDS username (default: $WRDS_USERNAME); password comes from pgpass")
+    s.add_argument("--names-only", action="store_true", help="only refresh the PERMNO -> ticker spells")
     s.set_defaults(fn=cmd_pull_crsp)
     s = sub.add_parser("prereg", help="freeze spec and research code hashes")
     s.set_defaults(fn=cmd_prereg)
@@ -137,6 +149,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--xml", help="saved Flex XML (default: download via IBKR_FLEX_TOKEN/IBKR_FLEX_QUERY_ID)")
     s.add_argument("--ledger", default="data/live/ledger.sqlite")
     s.set_defaults(fn=cmd_reconcile)
+    s = sub.add_parser("consistency", help="pre-live: CRSP vs IBKR composite agreement (last 12 CRSP months)")
+    _broker_args(s)
+    s.add_argument("--data", default="data/crsp")
+    s.add_argument("--years", type=int, default=6, help="IBKR history; S1 needs ~3.1 years before the window")
+    s.set_defaults(fn=cmd_consistency)
     s = sub.add_parser("report", help="regenerate docs/LIVE_LOG.md from the ledger")
     s.add_argument("--ledger", default="data/live/ledger.sqlite")
     s.set_defaults(fn=cmd_report)

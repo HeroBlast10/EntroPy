@@ -85,3 +85,36 @@ def test_ibkr_bars_become_wide_frames_by_symbol():
     assert list(wide.columns) == ["AAA", "BBB"]
     assert wide.loc[pd.Timestamp("2027-01-05"), "BBB"] == 11.0
     assert np.isnan(wide.loc[pd.Timestamp("2027-01-04"), "BBB"])
+
+
+def test_crsp_share_classes_map_to_ibkr_symbols():
+    from entropy.data.crsp_names import ibkr_symbol
+
+    assert ibkr_symbol("BRK", "BRKB", "B") == "BRK B"
+    assert ibkr_symbol("HEI", "HEIA", "A") == "HEI A"
+    assert ibkr_symbol("GOOGL", "GOOGL", "A") == "GOOGL"
+    assert ibkr_symbol("AAPL", "AAPL", None) == "AAPL"
+
+
+def test_symbol_map_uses_the_spell_covering_the_date():
+    from entropy.data.crsp_names import symbol_map
+
+    names = pd.DataFrame({"permno": [1, 1, 2], "ticker": ["FB", "META", "KO"], "tradingsymbol": ["FB", "META", "KO"],
+                          "shareclass": [None, None, None],
+                          "start": pd.to_datetime(["2012-05-18", "2022-06-09", "1990-01-01"]),
+                          "end": pd.to_datetime(["2022-06-08", "2025-12-31", "2025-12-31"])})
+    assert symbol_map(names, pd.Timestamp("2025-06-30")) == {1: "META", 2: "KO"}
+
+
+def test_identical_prices_from_both_sources_agree_perfectly():
+    from entropy.config import SignalSpec
+    from entropy.live.consistency import compare_sources
+    from tests.test_signals import make_panel
+
+    crsp = make_panel(n_rows=800, n_assets=30, seed=1)
+    ren = {c: f"S{c}" for c in crsp.ret.columns}
+    live = type(crsp)(**{f: (getattr(crsp, f).rename(columns=ren) if isinstance(getattr(crsp, f), pd.DataFrame)
+                             else getattr(crsp, f)) for f in crsp.__dataclass_fields__})
+    dates = crsp.dates[[780, 785, 790]]
+    out = compare_sources(crsp, live, ren, dates, SignalSpec())
+    assert (out["spearman"] > 0.999).all() and (out["topk_overlap"] == 15).all()
