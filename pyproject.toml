@@ -30,6 +30,10 @@ addopts = "-q -p no:cacheprovider"
 line-length = 110
 extend-exclude = ["research/appendix_estimator_noise/kernels.py"]  # verbatim v1 kernels
 
+[tool.ruff.lint]
+# int(round(x)) is kept deliberately: numpy scalars must become Python ints.
+extend-ignore = ["RUF046", "PLC0206"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["entropy", "research"]
 

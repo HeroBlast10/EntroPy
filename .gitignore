@@ -82,3 +82,9 @@ data/wrds/
 config/wrds_credentials.json
 .wrds_credentials.json
 pgpass.conf
+
+# v2
+data/crsp/
+temp/
+*.sqlite
+*.db
