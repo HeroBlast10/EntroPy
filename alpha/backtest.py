@@ -52,8 +52,10 @@ def _carry(w: np.ndarray, short: np.ndarray, borrow_row: np.ndarray, long_exp: f
 
 
 def run(market: Market, rebalance: Rebalancer, signal_dates: Sequence[pd.Timestamp], cfg: EngineCfg,
-        start: pd.Timestamp | None = None, end: pd.Timestamp | None = None) -> pd.DataFrame:
+        start: pd.Timestamp | str | None = None, end: pd.Timestamp | str | None = None) -> pd.DataFrame:
     """Simulate the book day by day; returns one row per day in [start, end]."""
+    start = None if start is None else pd.Timestamp(start)
+    end = None if end is None else pd.Timestamp(end)
     dates, permnos = market.dates, market.permnos
     index = {d: i for i, d in enumerate(dates)}
     signal_idx = {index[pd.Timestamp(d)] for d in signal_dates if pd.Timestamp(d) in index}

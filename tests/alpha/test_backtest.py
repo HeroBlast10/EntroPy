@@ -111,3 +111,9 @@ def test_zero_lag_executes_on_signal_close() -> None:
     daily = run(m, _fixed({1: 0.5, 2: -0.2}), [m.dates[2]], EngineCfg(execution_lag=0, cost=FREE))
     g = daily.set_index("date")["gross_ret"]
     assert g.iloc[2] == 0 and np.isclose(g.iloc[3], 0.5 * 0.01 - 0.2 * 0.01)
+
+
+def test_window_accepts_strings() -> None:
+    m = _market(np.full((10, 2), 0.01))
+    daily = run(m, _fixed({1: 0.5}), [m.dates[0]], EngineCfg(cost=FREE), start="2000-01-06", end="2000-01-12")
+    assert daily["date"].min() == pd.Timestamp("2000-01-06") and daily["date"].max() == pd.Timestamp("2000-01-12")
