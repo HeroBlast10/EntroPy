@@ -77,6 +77,10 @@ def run(market: Market, rebalance: Rebalancer, signal_dates: Sequence[pd.Timesta
             costs["spread"] += mult * float(np.abs(w[gone]) @ market.half_spread[i, gone].astype("float64"))
             w[gone] = 0.0
 
+        if i in signal_idx and i + lag < len(dates):  # before execution, so lag 0 trades today
+            current = pd.Series(w.copy(), index=permnos)
+            pending[i + lag] = rebalance(day, current).reindex(permnos).fillna(0.0).to_numpy(dtype="float64")
+
         turnover = 0.0
         if i in pending:
             new = np.where(market.tradable[i], pending.pop(i), w)
@@ -88,10 +92,6 @@ def run(market: Market, rebalance: Rebalancer, signal_dates: Sequence[pd.Timesta
                 costs = {k: costs[k] + tc[k] for k in costs}
                 turnover = 0.5 * float(np.abs(dw).sum())
             w = new
-
-        if i in signal_idx and i + lag < len(dates):
-            current = pd.Series(w.copy(), index=permnos)
-            pending[i + lag] = rebalance(day, current).reindex(permnos).fillna(0.0).to_numpy(dtype="float64")
 
         total = sum(costs.values()) + borrow + financing
         if (start is None or day >= start) and (end is None or day <= end):

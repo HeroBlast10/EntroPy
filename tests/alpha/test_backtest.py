@@ -104,3 +104,10 @@ def test_delay_shifts_pnl() -> None:
     lag2 = run(m, _fixed({1: 0.7, 2: -0.7}), [m.dates[2]], EngineCfg(execution_lag=2, cost=FREE))
     lag1 = run(m, _fixed({1: 0.7, 2: -0.7}), [m.dates[3]], EngineCfg(execution_lag=1, cost=FREE))
     assert np.allclose(lag2["net_ret"], lag1["net_ret"])
+
+
+def test_zero_lag_executes_on_signal_close() -> None:
+    m = _market(np.full((10, 2), 0.01))
+    daily = run(m, _fixed({1: 0.5, 2: -0.2}), [m.dates[2]], EngineCfg(execution_lag=0, cost=FREE))
+    g = daily.set_index("date")["gross_ret"]
+    assert g.iloc[2] == 0 and np.isclose(g.iloc[3], 0.5 * 0.01 - 0.2 * 0.01)
