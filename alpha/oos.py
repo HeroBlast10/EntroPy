@@ -73,6 +73,16 @@ def extend_predictions(settings: Settings, gate: Gate, frozen: dict[str, Any]) -
                 walk_forward(panel, rung=comp, model=model_for(cs), target_col=target_col(cs),
                              years=range(lo, hi + 1), features=CHARS, out_root=PRED_ROOT, gate=gate)
             combine(component_dirs(s), range(lo, hi + 1), gate, PRED_ROOT)
+        elif rung == "L5":
+            from alpha.features_alt import overlay
+            from alpha.runs import alt_monthly, l4_dir
+
+            for comp in ("L1", "L2", "L3"):
+                cs = trial_settings(settings, {**sel, "rung": comp})
+                walk_forward(panel, rung=comp, model=model_for(cs), target_col=target_col(cs),
+                             years=range(lo, hi + 1), features=CHARS, out_root=PRED_ROOT, gate=gate)
+            combine(component_dirs(s), range(lo, hi + 1), gate, PRED_ROOT)
+            overlay(l4_dir(s), alt_monthly(gate), s.portfolio.w_alt, range(lo, hi + 1), gate, PRED_ROOT)
 
 
 def run_test(settings: Settings, gate: Gate, market_file: str) -> dict[str, Any]:

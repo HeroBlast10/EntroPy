@@ -79,6 +79,13 @@ def train_stage(settings: Settings, gate: Gate) -> None:
 
         log.info("ensemble cached in %s", combine(component_dirs(settings), range(lo, hi + 1), gate, PRED_ROOT))
         return
+    if settings.rung == "L5":
+        from alpha.features_alt import overlay
+
+        first = settings.splits.alt_dev_first_year
+        out = overlay(l4_dir(settings), alt_monthly(gate), settings.portfolio.w_alt, range(first, hi + 1), gate, PRED_ROOT)
+        log.info("overlay cached in %s", out)
+        return
     out = walk_forward(load_monthly(gate), rung=settings.rung, model=model_for(settings),
                        target_col=target_col(settings), years=range(lo, hi + 1), features=CHARS,
                        out_root=PRED_ROOT, gate=gate)
@@ -145,14 +152,32 @@ def load_context(gate: Gate, market_file: str) -> RunContext:
     return RunContext(panel=panel, market=market, fret=fret, resid=resid)
 
 
-def rung_pred_dir(settings: Settings) -> Path:
-    """Prediction directory of the settings' rung (L0-L3 walk-forward caches, L4 ensemble)."""
-    if settings.rung == "L4":
-        from alpha.protocol import config_hash as _h
+def l4_dir(settings: Settings) -> Path:
+    """The L4 ensemble cache for the settings' target."""
+    names = [d.name for d in component_dirs(settings)]
+    return PRED_ROOT / f"L4-{config_hash({'rung': 'L4', 'components': names})}"
 
-        names = [d.name for d in component_dirs(settings)]
-        return PRED_ROOT / f"L4-{_h({'rung': 'L4', 'components': names})}"
+
+def rung_pred_dir(settings: Settings) -> Path:
+    """Prediction directory of the settings' rung (L0-L3 walk-forward, L4 ensemble, L5 overlay)."""
+    if settings.rung == "L4":
+        return l4_dir(settings)
+    if settings.rung == "L5":
+        return PRED_ROOT / f"L5-{config_hash({'core': l4_dir(settings).name, 'w': settings.portfolio.w_alt})}"
     return pred_dir(PRED_ROOT, settings.rung, model_for(settings), target_col(settings), CHARS)
+
+
+def alt_monthly(gate: Gate) -> pd.DataFrame:
+    """The 14 alternative-data signals per panel row, built once per gate and cached."""
+    from alpha.features_alt import build_alt_monthly
+
+    path = DATA_ROOT / "panel" / f"alt_{'full' if gate.is_open else 'dev'}.parquet"
+    if path.exists():
+        return gate.clip_monthly(pd.read_parquet(path))
+    market = load_market(DATA_ROOT / "panel" / f"market_{'full' if gate.is_open else 'dev'}.npz", gate)
+    alt = build_alt_monthly(DATA_ROOT, market, load_monthly(gate), gate)
+    write_parquet_atomic(alt, path)
+    return alt
 
 
 def backtest_stage(settings: Settings, gate: Gate, market_file: str) -> RunResult:
