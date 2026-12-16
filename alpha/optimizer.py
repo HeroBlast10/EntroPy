@@ -100,19 +100,20 @@ def solve(*, alpha: np.ndarray, w_prev: np.ndarray, risk: RiskModel, sectors: np
                      np.asarray(half_spread, float), adv, sig,
                      np.zeros(n) if borrow is None else np.asarray(borrow, float), lb, ub, trade, rows, gamma,
                      pcfg, ccfg)
-    for attempt in range(2):
+    # Ladder: strict; trade caps relaxed; relaxed with a looser tolerance and more iterations.
+    for attempt, (eps, iters) in enumerate(((1e-7, 50_000), (1e-7, 50_000), (1e-5, 200_000))):
         prob = osqp.OSQP()
-        prob.setup(**data, eps_abs=1e-7, eps_rel=1e-7, max_iter=50_000, polishing=True, verbose=False)
+        prob.setup(**data, eps_abs=eps, eps_rel=eps, max_iter=iters, polishing=True, verbose=False)
         res = prob.solve()
         if res.info.status_val in OK_STATUS:
             w = np.asarray(res.x[:n], dtype="float64")
             w[~eligible] = 0.0
             w[np.abs(w) < 1e-9] = 0.0
             return w
+        log.warning("QP attempt %d status %s", attempt + 1, res.info.status)
         if attempt == 0:
-            log.warning("QP status %s; relaxing trade caps once", res.info.status)
             data["u"][-(4 * n + risk.B.shape[1]):][n:3 * n] = 1.0
-    raise OptimizerError(f"OSQP failed after relaxing trade caps: status={res.info.status}")
+    raise OptimizerError(f"OSQP failed on all attempts: status={res.info.status}")
 
 
 def solve_vol_target(*, pcfg: PortfolioCfg, risk: RiskModel, gamma0: float = 10.0, max_iter: int = 12,

@@ -22,7 +22,7 @@ from alpha.data.store import DATA_ROOT, write_parquet_atomic
 from alpha.evaluation.metrics import summarize
 from alpha.explog import LOG_PATH, log_run
 from alpha.market import Market
-from alpha.optimizer import solve_vol_target
+from alpha.optimizer import OptimizerError, solve_vol_target
 from alpha.protocol import Gate, config_hash
 from alpha.risk import STYLE_FACTORS, estimate, exposures
 from alpha.settings import Settings
@@ -92,17 +92,22 @@ def make_rebalancer(preds: pd.DataFrame, ctx: RunContext, settings: Settings, na
         beta = risk.beta(h / h.sum()) if h.sum() > 0 else np.ones(len(names))
         t, j = day_index[day], np.array([col[p] for p in names])
         sectors = info["sector"].reindex(names).fillna(-1).to_numpy()
-        w, gamma, vol = solve_vol_target(
-            pcfg=pcfg, risk=risk, gamma0=state["gamma"], alpha=alpha, w_prev=current.reindex(names).fillna(0.0).to_numpy(),
-            sectors=sectors, beta=beta, half_spread=m.half_spread[t, j].astype(float), adv_usd=m.adv_usd[t, j],
-            sigma=m.sigma[t, j], shortable=m.shortable[t, j], eligible=eligible, ccfg=settings.costs,
-            borrow=m.borrow[t, j].astype(float))
+        try:
+            w, gamma, vol = solve_vol_target(
+                pcfg=pcfg, risk=risk, gamma0=state["gamma"], alpha=alpha,
+                w_prev=current.reindex(names).fillna(0.0).to_numpy(), sectors=sectors, beta=beta,
+                half_spread=m.half_spread[t, j].astype(float), adv_usd=m.adv_usd[t, j], sigma=m.sigma[t, j],
+                shortable=m.shortable[t, j], eligible=eligible, ccfg=settings.costs, borrow=m.borrow[t, j].astype(float))
+        except OptimizerError as exc:
+            log.warning("%s: optimizer failed (%s); holding the current book", day.date(), exc)
+            records.append({"date": day, "failed": True})
+            return current
         state["gamma"] = gamma
         adv_cap = pcfg.max_pos_adv * np.nan_to_num(m.adv_usd[t, j].astype(float), nan=5e6) / nav
         binding = (adv_cap < pcfg.max_weight) & (np.abs(w) >= 0.999 * adv_cap) & (np.abs(w) > 1e-9)
         style = risk.B[:, -len(STYLE_FACTORS):].T @ w
         sector_exp = pd.Series(w).groupby(sectors).sum().abs()
-        records.append({"date": day, "gamma": gamma, "ex_ante_vol": vol, "n_names": int((np.abs(w) > 1e-9).sum()),
+        records.append({"date": day, "failed": False, "gamma": gamma, "ex_ante_vol": vol, "n_names": int((np.abs(w) > 1e-9).sum()),
                         "share_at_adv_cap": float(binding.sum() / max((np.abs(w) > 1e-9).sum(), 1)),
                         "max_sector_exposure": float(sector_exp.max()) if len(sector_exp) else 0.0,
                         **{f"style_{s}": float(v) for s, v in zip(STYLE_FACTORS, style, strict=True)}})
@@ -144,7 +149,8 @@ def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float,
     reb = pd.DataFrame(records)
     summary = summarize(daily)
     if not reb.empty:
-        summary |= {"share_at_adv_cap": float(reb["share_at_adv_cap"].mean()),
+        summary |= {"optimizer_failures": int(reb["failed"].sum()) if "failed" in reb else 0,
+                    "share_at_adv_cap": float(reb["share_at_adv_cap"].mean()),
                     "avg_ex_ante_vol": float(reb["ex_ante_vol"].mean()), "avg_names": float(reb["n_names"].mean()),
                     **{f"abs_style_{s}": float(reb[f"style_{s}"].abs().mean()) for s in STYLE_FACTORS}}
     write_parquet_atomic(daily, run_dir / "daily.parquet")

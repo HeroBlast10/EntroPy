@@ -116,3 +116,28 @@ def test_vol_target_stops_when_gross_binds(monkeypatch: Any) -> None:
     w, _, vol = opt.solve_vol_target(**p, gamma0=1e4)
     assert vol < 0.2 and np.abs(w).sum() > 0.5 * (1 - 1e-3)
     assert len(calls) <= 4  # stops as soon as the gross cap binds below the target
+
+
+def test_solver_ladder_loosens_tolerance_on_max_iter(monkeypatch: Any) -> None:
+    import alpha.optimizer as opt
+
+    real = opt.osqp.OSQP
+    seen: list[float] = []
+
+    class Flaky:
+        def __init__(self) -> None:
+            self.inner = real()
+
+        def setup(self, **kw: Any) -> None:
+            seen.append(kw["eps_abs"])
+            self.inner.setup(**kw)
+
+        def solve(self) -> Any:
+            res = self.inner.solve()
+            if len(seen) < 3:
+                res.info.status_val, res.info.status = -2, "maximum iterations reached"
+            return res
+
+    monkeypatch.setattr(opt.osqp, "OSQP", Flaky)
+    w = opt.solve(**_problem(), gamma=1.0)
+    assert seen == [1e-7, 1e-7, 1e-5] and abs(w.sum()) < 1e-4

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -118,3 +119,20 @@ def test_reuse_is_keyed_by_market_version(tmp_path: Path) -> None:
     newer = RunContext(panel=ctx.panel, market=ctx.market, fret=ctx.fret, resid=ctx.resid, market_id="v2")
     b = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), ctx=newer, **kw)
     assert a.config_hash != b.config_hash
+
+
+def test_rebalancer_holds_when_optimizer_fails(monkeypatch: Any) -> None:
+    import alpha.portfolio as port
+    from alpha.optimizer import OptimizerError
+
+    def boom(**kw: Any) -> Any:
+        raise OptimizerError("max iterations")
+
+    monkeypatch.setattr(port, "solve_vol_target", boom)
+    ctx, preds = _ctx()
+    records: list[dict] = []
+    day = ctx.market.dates[ctx.market.dates <= pd.Timestamp("2000-03-31")][-1]
+    current = pd.Series(0.0, index=ctx.market.permnos)
+    current[[3, 4]] = [0.01, -0.01]
+    w = port.make_rebalancer(preds, ctx, _settings(), nav=1e8, records=records)(day, current)
+    assert w.reindex(current.index).fillna(0.0).equals(current) and records[0]["failed"] is True
