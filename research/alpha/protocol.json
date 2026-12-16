@@ -1,0 +1,375 @@
+{
+  "borrowed_signals": [
+    {
+      "family": "analyst",
+      "name": "rev_breadth_20d",
+      "sign": 1
+    },
+    {
+      "family": "analyst",
+      "name": "rev_breadth_60d",
+      "sign": 1
+    },
+    {
+      "family": "analyst",
+      "name": "rev_mag_20d",
+      "sign": 1
+    },
+    {
+      "family": "analyst",
+      "name": "sue_ibes",
+      "sign": 1
+    },
+    {
+      "family": "analyst",
+      "name": "ear_3d",
+      "sign": 1
+    },
+    {
+      "family": "analyst",
+      "name": "rec_chg_60d",
+      "sign": 1
+    },
+    {
+      "family": "options",
+      "name": "iv_pc_spread",
+      "sign": 1
+    },
+    {
+      "family": "options",
+      "name": "iv_skew",
+      "sign": -1
+    },
+    {
+      "family": "options",
+      "name": "iv_rv_spread",
+      "sign": -1
+    },
+    {
+      "family": "options",
+      "name": "iv_skew_chg_20d",
+      "sign": -1
+    },
+    {
+      "family": "short_lending",
+      "name": "short_util",
+      "sign": -1
+    },
+    {
+      "family": "short_lending",
+      "name": "short_fee",
+      "sign": -1
+    },
+    {
+      "family": "short_lending",
+      "name": "short_util_chg_20d",
+      "sign": -1
+    },
+    {
+      "family": "short_lending",
+      "name": "short_sir",
+      "sign": -1
+    }
+  ],
+  "costs": {
+    "accounting": "constant AUM; one daily mark-to-market engine; execution at t+1 close",
+    "comm_bps": 0.5,
+    "default_borrow": {
+      "large": 0.0025,
+      "mega": 0.0025,
+      "small": 0.0075
+    },
+    "default_half_spread_bps": {
+      "large": 5.0,
+      "mega": 2.0,
+      "small": 15.0
+    },
+    "financing_bps": 40.0,
+    "half_spread_hierarchy": [
+      "TAQ effective",
+      "CRSP quoted",
+      "Abdi-Ranaldo",
+      "size default"
+    ],
+    "impact_eta": 0.2,
+    "multiplier": 1.0,
+    "sec_fee_bps": 0.25,
+    "spread_cap_bps": 50.0,
+    "spread_floor_bps": 1.0
+  },
+  "design": "plan/2026-12-15-entropy-alpha-research-design.md (owner-approved 2026-12-15)",
+  "dev_floor": 0.5,
+  "evaluation": {
+    "bootstrap_block": 21,
+    "bootstrap_n": 10000,
+    "capacity_navs": [
+      10000000.0,
+      100000000.0,
+      500000000.0,
+      1000000000.0,
+      2500000000.0,
+      5000000000.0
+    ],
+    "cost_stress": [
+      1.0,
+      2.0,
+      3.0
+    ],
+    "delays": [
+      0,
+      1,
+      2,
+      5
+    ],
+    "nw_lags_daily": 5,
+    "nw_lags_monthly": 3,
+    "pbo_slices": 16
+  },
+  "grids": {
+    "ew": {
+      "fixed": {},
+      "grid": []
+    },
+    "lgbm": {
+      "fixed": {
+        "bagging_fraction": 0.5,
+        "bagging_freq": 1,
+        "deterministic": true,
+        "early_stopping": 50,
+        "feature_fraction": 0.5,
+        "learning_rate": 0.05,
+        "max_rounds": 2000,
+        "num_threads": 12,
+        "seed": 0
+      },
+      "grid": [
+        {
+          "min_data_in_leaf": 200,
+          "num_leaves": 15
+        },
+        {
+          "min_data_in_leaf": 2000,
+          "num_leaves": 15
+        },
+        {
+          "min_data_in_leaf": 200,
+          "num_leaves": 63
+        },
+        {
+          "min_data_in_leaf": 2000,
+          "num_leaves": 63
+        }
+      ]
+    },
+    "mlp": {
+      "fixed": {
+        "batch": 10000,
+        "hidden": [
+          32,
+          16,
+          8
+        ],
+        "lr": 0.001,
+        "max_epochs": 100,
+        "patience": 5,
+        "seeds": 10
+      },
+      "grid": [
+        {
+          "l1": 1e-05
+        },
+        {
+          "l1": 0.0001
+        }
+      ]
+    },
+    "ridge": {
+      "fixed": {},
+      "grid": [
+        {
+          "alpha": 1.0
+        },
+        {
+          "alpha": 10.0
+        },
+        {
+          "alpha": 100.0
+        },
+        {
+          "alpha": 1000.0
+        }
+      ]
+    }
+  },
+  "headline_rule": {
+    "challengers": "L0-L5 and the reference portfolios run frozen on TEST",
+    "rung": "L4",
+    "secondary": "L5, selected the same way on alt_dev",
+    "selection": "highest DEV net Sharpe at $100M among L4 trials"
+  },
+  "holdout_countries": [
+    "AUS",
+    "CAN",
+    "DEU",
+    "FRA",
+    "GBR",
+    "HKG",
+    "JPN"
+  ],
+  "holdout_rule": {
+    "eom": "2010-12-31",
+    "markets": [
+      "AUS",
+      "AUT",
+      "BEL",
+      "CAN",
+      "DNK",
+      "FIN",
+      "FRA",
+      "DEU",
+      "HKG",
+      "IRL",
+      "ISR",
+      "ITA",
+      "JPN",
+      "NLD",
+      "NZL",
+      "NOR",
+      "PRT",
+      "SGP",
+      "ESP",
+      "SWE",
+      "CHE",
+      "GBR"
+    ],
+    "method": "apply the US model fitted for year Y; monthly rank-weighted, sector-neutral portfolios; flat costs mega/large/small 10/20/40 bp",
+    "min_count": 150,
+    "size_groups": [
+      "small",
+      "large",
+      "mega"
+    ],
+    "window": [
+      1995,
+      2025
+    ]
+  },
+  "ladder": [
+    {
+      "model": "ew",
+      "rung": "L0",
+      "what": "equal weight of the 13 JKP theme composites; signs from train-window IC"
+    },
+    {
+      "model": "ridge",
+      "rung": "L1",
+      "what": "ridge on the 153 ranked characteristics"
+    },
+    {
+      "model": "lgbm",
+      "rung": "L2",
+      "what": "LightGBM, L2 loss, early stopping on validation"
+    },
+    {
+      "model": "mlp",
+      "rung": "L3",
+      "what": "GKX NN3-style MLP (32-16-8), 10-seed average"
+    },
+    {
+      "model": "ensemble",
+      "rung": "L4",
+      "what": "mean of monthly z-scores of L1, L2, L3"
+    },
+    {
+      "model": "overlay",
+      "rung": "L5",
+      "what": "z(L4) + w * z(EW of analyst/options/short-lending composites)"
+    }
+  ],
+  "portfolio": {
+    "alpha": "IC_valid (clipped) * sqrt(21 * D_i) * z_i, one-month horizon",
+    "beta_neutral": true,
+    "constraints": "dollar-, beta- and 11-GICS-sector-neutral; vol target by bisection",
+    "free_knobs": {
+      "lambda_tc": [
+        0.5,
+        1.0,
+        2.0
+      ],
+      "target": [
+        "demeaned",
+        "rank_gauss"
+      ],
+      "w_alt": [
+        0.0,
+        0.25,
+        0.5
+      ]
+    },
+    "htb_fee": 0.05,
+    "ic_clip": [
+      0.01,
+      0.1
+    ],
+    "impact_ref_adv": 0.01,
+    "lambda_tc": 1.0,
+    "max_gross": 4.0,
+    "max_pos_adv": 0.2,
+    "max_trade_adv": 0.1,
+    "max_weight": 0.015,
+    "nav_usd": 100000000.0,
+    "vol_target_ann": 0.1,
+    "w_alt": 0.0
+  },
+  "reporting_rule": "every preregistered metric is reported whatever the outcome; anything after the TEST unlock is labelled a post-unlock diagnostic and never quoted as out-of-sample",
+  "splits": {
+    "alt_dev_first_year": 2005,
+    "dev_last_day": "2015-12-31",
+    "dev_last_formation": "2015-11-30",
+    "dev_years": [
+      1995,
+      2015
+    ],
+    "first_formation": "1972-01-31",
+    "folds": "for holding year Y: train targets realized 1972-02..Dec Y-6, validation Jan Y-5..Dec Y-1, OOS formation Dec Y-1..Nov Y; yearly expanding refit; train/valid rows restricted to the trading universe",
+    "test_years": [
+      2016,
+      2025
+    ],
+    "windows": {
+      "alt_dev": [
+        2005,
+        2015
+      ],
+      "dev": [
+        1995,
+        2015
+      ],
+      "test": [
+        2016,
+        2025
+      ]
+    }
+  },
+  "target": {
+    "alternative": "rank_gauss",
+    "column": "ret_exc_lead1m",
+    "default": "demeaned: winsorize 1/99 within month, demean",
+    "free_knob": true
+  },
+  "trial_budget": 60,
+  "trial_grid": "L0: lambda_tc x3; L1-L4: target x lambda_tc (6 each); L5: w in {0.25, 0.5} x target x lambda_tc (12) = 39 trials",
+  "universe": {
+    "filter": "common=1 AND primary_sec=1 AND obs_main=1 AND exch_main=1",
+    "min_dolvol_usd": 1000000.0,
+    "min_price": 5.0,
+    "rule": "decided at eom t with time-t data only; delisted names kept via CRSP returns",
+    "size_groups": [
+      "small",
+      "large",
+      "mega"
+    ],
+    "source": "contrib_global_factor.global_factor"
+  },
+  "version": "1.0"
+}
