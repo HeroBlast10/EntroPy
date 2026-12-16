@@ -68,7 +68,6 @@ def make_rebalancer(preds: pd.DataFrame, ctx: RunContext, settings: Settings, na
     scores = {e: g.set_index("permno") for e, g in preds.groupby("eom")}
     rows = {e: g.set_index("permno") for e, g in ctx.panel.groupby("eom")}
     pcfg = dataclasses.replace(settings.portfolio, nav_usd=nav)
-    state = {"gamma": 10.0}
 
     def rebalance(day: pd.Timestamp, current: pd.Series) -> pd.Series:
         eom = day_to_eom.get(day)
@@ -94,7 +93,7 @@ def make_rebalancer(preds: pd.DataFrame, ctx: RunContext, settings: Settings, na
         sectors = info["sector"].reindex(names).fillna(-1).to_numpy()
         try:
             w, gamma, vol = solve_vol_target(
-                pcfg=pcfg, risk=risk, gamma0=state["gamma"], alpha=alpha,
+                pcfg=pcfg, risk=risk, alpha=alpha,
                 w_prev=current.reindex(names).fillna(0.0).to_numpy(), sectors=sectors, beta=beta,
                 half_spread=m.half_spread[t, j].astype(float), adv_usd=m.adv_usd[t, j], sigma=m.sigma[t, j],
                 shortable=m.shortable[t, j], eligible=eligible, ccfg=settings.costs, borrow=m.borrow[t, j].astype(float))
@@ -102,7 +101,6 @@ def make_rebalancer(preds: pd.DataFrame, ctx: RunContext, settings: Settings, na
             log.warning("%s: optimizer failed (%s); holding the current book", day.date(), exc)
             records.append({"date": day, "failed": True})
             return current
-        state["gamma"] = gamma
         adv_cap = pcfg.max_pos_adv * np.nan_to_num(m.adv_usd[t, j].astype(float), nan=5e6) / nav
         binding = (adv_cap < pcfg.max_weight) & (np.abs(w) >= 0.999 * adv_cap) & (np.abs(w) > 1e-9)
         style = risk.B[:, -len(STYLE_FACTORS):].T @ w

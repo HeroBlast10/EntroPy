@@ -136,3 +136,20 @@ def test_rebalancer_holds_when_optimizer_fails(monkeypatch: Any) -> None:
     current[[3, 4]] = [0.01, -0.01]
     w = port.make_rebalancer(preds, ctx, _settings(), nav=1e8, records=records)(day, current)
     assert w.reindex(current.index).fillna(0.0).equals(current) and records[0]["failed"] is True
+
+
+def test_rebalancer_has_no_memory_between_dates() -> None:
+    # Review I1: the vol-target search must not carry gamma from earlier rebalances.
+    import dataclasses
+
+    ctx, preds = _ctx()
+    liquid = dataclasses.replace(ctx.market, adv_usd=np.full(ctx.market.adv_usd.shape, 5e9, "float32"))
+    ctx = RunContext(panel=ctx.panel, market=liquid, fret=ctx.fret, resid=ctx.resid)  # target reachable
+    settings = _settings(max_weight=0.2)
+    days = [ctx.market.dates[ctx.market.dates <= pd.Timestamp(e)][-1] for e in ("2000-02-29", "2000-05-31")]
+    current = pd.Series(0.0, index=ctx.market.permnos)
+    warm = make_rebalancer(preds, ctx, settings, nav=1e8, records=[])
+    warm(days[0], current)
+    fresh = make_rebalancer(preds, ctx, settings, nav=1e8, records=[])
+    a, b = warm(days[1], current), fresh(days[1], current)
+    assert a.index.equals(b.index) and np.allclose(a.to_numpy(), b.to_numpy(), atol=1e-12)

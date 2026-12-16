@@ -2,8 +2,9 @@
 
 Conventions: a target formed at the close of signal day t trades at the close of t + lag and earns
 returns from the next day; weights drift between trades; a CRSP delisting row books that day's
-return (CIZ embeds the delisting return) and then liquidates at the half-spread; a halted name keeps
-its drifted weight. Cost dollars use the constant ``nav_usd`` (constant-AUM accounting).
+return (CIZ embeds the delisting return) and then liquidates at the half-spread; a name that cannot
+trade on its execution day keeps its drifted weight and trades to its target on the first tradable
+day, unless a newer target arrives first. Cost dollars use the constant ``nav_usd`` (constant-AUM accounting).
 """
 from __future__ import annotations
 
@@ -62,6 +63,7 @@ def run(market: Market, rebalance: Rebalancer, signal_dates: Sequence[pd.Timesta
     lag, mult = int(cfg.execution_lag), cfg.cost.multiplier
     w = np.zeros(len(permnos))
     pending: dict[int, np.ndarray] = {}
+    deferred = np.full(len(permnos), np.nan)  # targets of names untradable on their execution day
     rows = []
     for i, day in enumerate(dates):
         r = np.nan_to_num(market.ret[i])
@@ -84,8 +86,16 @@ def run(market: Market, rebalance: Rebalancer, signal_dates: Sequence[pd.Timesta
             pending[i + lag] = rebalance(day, current).reindex(permnos).fillna(0.0).to_numpy(dtype="float64")
 
         turnover = 0.0
-        if i in pending:
-            new = np.where(market.tradable[i], pending.pop(i), w)
+        if i in pending:  # a newer signal replaces any target still waiting on a halted name
+            want: np.ndarray | None = pending.pop(i)
+        elif np.isfinite(deferred).any():
+            want = np.where(np.isfinite(deferred), deferred, w)
+        else:
+            want = None
+        if want is not None:
+            ok = market.tradable[i]
+            new = np.where(ok, want, w)
+            deferred = np.where(~ok & (np.abs(want - w) > 1e-10), want, np.nan)
             dw = new - w
             traded = np.abs(dw) > 1e-10
             if traded.any():

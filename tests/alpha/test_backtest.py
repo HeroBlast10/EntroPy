@@ -64,6 +64,35 @@ def test_halted_name_kept_until_tradable() -> None:
     assert np.isclose(daily["long_exposure"].iloc[10], 0.0)  # exited once tradable
 
 
+def test_halted_exit_executes_on_first_tradable_day() -> None:
+    # Review I6: the pending target survives the halt and executes when the name can trade.
+    tradable = np.ones((22, 2), bool)
+    tradable[6, 0] = False
+    m = _market(np.zeros((22, 2)), tradable=tradable)
+    targets = iter([{1: 0.3, 2: -0.3}, {1: 0.0, 2: 0.0}, {1: 0.0, 2: 0.0}])
+
+    def rebalance(date: pd.Timestamp, current: pd.Series) -> pd.Series:
+        return pd.Series(next(targets), dtype="float64")
+
+    daily = run(m, rebalance, [m.dates[1], m.dates[5], m.dates[20]], EngineCfg(cost=FREE)).set_index("date")
+    assert np.isclose(daily["long_exposure"].iloc[7], 0.3)  # day 7 starts with the halted position
+    assert np.isclose(daily["long_exposure"].iloc[8], 0.0)  # traded out at the day-7 close
+
+
+def test_newer_signal_supersedes_deferred_target() -> None:
+    tradable = np.ones((14, 2), bool)
+    tradable[6:10, 0] = False  # halted through both execution days 6 and 9
+    m = _market(np.zeros((14, 2)), tradable=tradable)
+    targets = iter([{1: 0.3, 2: -0.3}, {1: 0.0, 2: 0.0}, {1: 0.1, 2: -0.1}])
+
+    def rebalance(date: pd.Timestamp, current: pd.Series) -> pd.Series:
+        return pd.Series(next(targets), dtype="float64")
+
+    daily = run(m, rebalance, [m.dates[1], m.dates[5], m.dates[8]], EngineCfg(cost=FREE)).set_index("date")
+    assert np.isclose(daily["long_exposure"].iloc[9], 0.3)   # still halted
+    assert np.isclose(daily["long_exposure"].iloc[11], 0.1)  # the newest target, executed on day 10
+
+
 def test_delisting_realized_once() -> None:
     ret = np.zeros((10, 2))
     ret[5, 0] = -0.3  # delisting return embedded in CRSP's daily return

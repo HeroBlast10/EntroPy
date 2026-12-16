@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 HORIZON_DAYS = 21.0
 OK_STATUS = (1, 2)  # solved, solved inaccurate
+GAMMA_MIN, GAMMA_START, GAMMA_MAX = 1e-2, 10.0, 1e4
 
 
 class OptimizerError(RuntimeError):
@@ -116,15 +117,19 @@ def solve(*, alpha: np.ndarray, w_prev: np.ndarray, risk: RiskModel, sectors: np
     raise OptimizerError(f"OSQP failed on all attempts: status={res.info.status}")
 
 
-def solve_vol_target(*, pcfg: PortfolioCfg, risk: RiskModel, gamma0: float = 10.0, max_iter: int = 12,
+def solve_vol_target(*, pcfg: PortfolioCfg, risk: RiskModel, max_iter: int = 12,
                      **kwargs: Any) -> tuple[np.ndarray, float, float]:
     """Weights whose ex-ante annual volatility is within 0.5% of ``pcfg.vol_target_ann``.
 
-    Volatility falls roughly like 1/gamma, so gamma is updated multiplicatively
-    (``gamma *= vol / target``) within [1e-2, 1e4]. Stops early when the gross cap binds below the
-    target. Pass the previous rebalance's gamma as ``gamma0`` to converge in one or two solves.
+    Safeguarded search over gamma in [GAMMA_MIN, GAMMA_MAX], always started at ``GAMMA_START`` so the
+    answer depends only on this rebalance's inputs. Volatility is non-increasing in gamma: each solve
+    narrows a bracket, the next gamma is the multiplicative step ``gamma * vol / target`` when it falls
+    inside the bracket and the log-midpoint otherwise. When the gross cap binds below the target the
+    search tries ``GAMMA_MIN`` next, since a lower gamma still concentrates the book. If even
+    ``GAMMA_MIN`` misses the target, that solution is returned (plan Task 14).
     """
-    target, gamma = pcfg.vol_target_ann, float(np.clip(gamma0, 1e-2, 1e4))
+    target, gamma = pcfg.vol_target_ann, GAMMA_START
+    lo, hi = GAMMA_MIN, GAMMA_MAX
     best: tuple[np.ndarray, float, float] | None = None
     for _ in range(max_iter):
         w = solve(pcfg=pcfg, risk=risk, gamma=gamma, **kwargs)
@@ -132,12 +137,19 @@ def solve_vol_target(*, pcfg: PortfolioCfg, risk: RiskModel, gamma0: float = 10.
         if best is None or abs(vol - target) < abs(best[2] - target):
             best = (w, gamma, vol)
         if abs(vol - target) <= 0.005 or vol <= 1e-12:
-            break
-        if vol < target and np.abs(w).sum() >= pcfg.max_gross * (1 - 1e-3):
-            break  # the gross cap binds: a lower gamma cannot add volatility
-        new = float(np.clip(gamma * vol / target, 1e-2, 1e4))
-        if new == gamma:
-            break
-        gamma = new
+            return w, gamma, vol
+        if vol < target:
+            if gamma <= GAMMA_MIN:
+                return w, gamma, vol
+            hi = gamma
+            if np.abs(w).sum() >= pcfg.max_gross * (1 - 1e-3) and lo == GAMMA_MIN:
+                gamma = GAMMA_MIN
+                continue
+        else:
+            if gamma >= GAMMA_MAX:
+                return w, gamma, vol
+            lo = gamma
+        step = gamma * vol / target
+        gamma = step if lo < step < hi else float(np.sqrt(lo * hi))
     assert best is not None
     return best

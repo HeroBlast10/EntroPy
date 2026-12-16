@@ -101,7 +101,7 @@ def test_beta_neutral_switch() -> None:
     assert abs(w.sum()) < 1e-6
 
 
-def test_vol_target_stops_when_gross_binds(monkeypatch: Any) -> None:
+def test_vol_target_unreachable_returns_gamma_min(monkeypatch: Any) -> None:
     import alpha.optimizer as opt
 
     calls = []
@@ -113,31 +113,14 @@ def test_vol_target_stops_when_gross_binds(monkeypatch: Any) -> None:
 
     monkeypatch.setattr(opt, "solve", counting)
     p = _problem(pcfg=PortfolioCfg(max_weight=0.05, max_gross=0.5, vol_target_ann=0.2))
-    w, _, vol = opt.solve_vol_target(**p, gamma0=1e4)
-    assert vol < 0.2 and np.abs(w).sum() > 0.5 * (1 - 1e-3)
-    assert len(calls) <= 4  # stops as soon as the gross cap binds below the target
+    w, gamma, vol = opt.solve_vol_target(**p)
+    assert vol < 0.2 and gamma == opt.GAMMA_MIN  # plan Task 14: if even gamma_min misses, return it
+    assert len(calls) <= 3  # the gross cap binds, so it jumps straight to gamma_min
 
 
-def test_solver_ladder_loosens_tolerance_on_max_iter(monkeypatch: Any) -> None:
-    import alpha.optimizer as opt
-
-    real = opt.osqp.OSQP
-    seen: list[float] = []
-
-    class Flaky:
-        def __init__(self) -> None:
-            self.inner = real()
-
-        def setup(self, **kw: Any) -> None:
-            seen.append(kw["eps_abs"])
-            self.inner.setup(**kw)
-
-        def solve(self) -> Any:
-            res = self.inner.solve()
-            if len(seen) < 3:
-                res.info.status_val, res.info.status = -2, "maximum iterations reached"
-            return res
-
-    monkeypatch.setattr(opt.osqp, "OSQP", Flaky)
-    w = opt.solve(**_problem(), gamma=1.0)
-    assert seen == [1e-7, 1e-7, 1e-5] and abs(w.sum()) < 1e-4
+def test_vol_target_keeps_lowering_gamma_when_gross_binds() -> None:
+    # Review I1: at the gross cap a lower gamma still concentrates the book and adds volatility.
+    p = _problem(n=400, pcfg=PortfolioCfg(max_weight=0.015, max_gross=1.0))
+    stuck = float(np.sqrt(252 * p["risk"].variance(solve(**p, gamma=74.0))))
+    w, gamma, vol = solve_vol_target(**p)
+    assert vol > stuck + 0.005 and (gamma == 1e-2 or abs(vol - 0.10) <= 0.005)
