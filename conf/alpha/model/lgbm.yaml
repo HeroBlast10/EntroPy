@@ -1,0 +1,16 @@
+name: lgbm
+grid:
+  - {num_leaves: 15, min_data_in_leaf: 200}
+  - {num_leaves: 15, min_data_in_leaf: 2000}
+  - {num_leaves: 63, min_data_in_leaf: 200}
+  - {num_leaves: 63, min_data_in_leaf: 2000}
+fixed:
+  learning_rate: 0.05
+  feature_fraction: 0.5
+  bagging_fraction: 0.5
+  bagging_freq: 1
+  max_rounds: 2000
+  early_stopping: 50
+  seed: 0
+  deterministic: true
+  num_threads: 12

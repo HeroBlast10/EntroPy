@@ -88,3 +88,4 @@ data/crsp/
 temp/
 *.sqlite
 *.db
+data/alpha/

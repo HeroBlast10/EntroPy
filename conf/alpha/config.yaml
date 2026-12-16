@@ -1,0 +1,65 @@
+# EntroPy Alpha run configuration. Values are protocol constants from
+# plan/2026-12-15-entropy-alpha-research-design.md; override only the logged DEV knobs.
+defaults:
+  - model: ridge
+  - _self_
+
+stage: ???
+rung: L1
+target: demeaned          # demeaned | rank_gauss
+source: ""                # stage=pull: jkp_us | crsp | ff | alt | jkp_intl
+
+universe:
+  size_groups: [small, large, mega]
+  min_price: 5.0
+  min_dolvol_usd: 1.0e6
+
+splits:
+  first_formation: "1972-01-31"
+  dev_years: [1995, 2015]
+  test_years: [2016, 2025]
+  alt_dev_first_year: 2005
+  dev_last_day: "2015-12-31"
+  dev_last_formation: "2015-11-30"
+
+portfolio:
+  nav_usd: 1.0e8
+  vol_target_ann: 0.10
+  max_gross: 4.0
+  max_weight: 0.015
+  max_pos_adv: 0.20
+  max_trade_adv: 0.10
+  lambda_tc: 1.0
+  htb_fee: 0.05
+  impact_ref_adv: 0.01
+  ic_clip: [0.01, 0.10]
+  w_alt: 0.0
+  beta_neutral: true
+
+costs:
+  comm_bps: 0.5
+  sec_fee_bps: 0.25
+  impact_eta: 0.20
+  financing_bps: 40.0
+  multiplier: 1.0
+  default_half_spread_bps: {mega: 2.0, large: 5.0, small: 15.0}
+  default_borrow: {mega: 0.0025, large: 0.0025, small: 0.0075}
+  spread_floor_bps: 1.0
+  spread_cap_bps: 50.0
+
+eval:
+  capacity_navs: [1.0e7, 1.0e8, 5.0e8, 1.0e9, 2.5e9, 5.0e9]
+  cost_stress: [1.0, 2.0, 3.0]
+  delays: [0, 1, 2, 5]
+  bootstrap_block: 21
+  bootstrap_n: 10000
+  pbo_slices: 16
+  nw_lags_daily: 5
+  nw_lags_monthly: 3
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: data/alpha/hydra/${now:%Y-%m-%d_%H-%M-%S}
+  output_subdir: null
