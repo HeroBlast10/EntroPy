@@ -104,3 +104,39 @@ def test_load_predictions_attaches_ic(tmp_path: Path) -> None:
     assert preds.groupby("eom")["score"].mean().abs().max() < 1e-6
     with pytest.raises(LockError):
         load_predictions(d, [2016], gate)
+
+def test_walk_forward_refuses_cache_built_from_another_panel(tmp_path: Path) -> None:
+    # Review I3: a cached year must have been built from the same inputs, or the run stops.
+    from alpha.provenance import StaleCacheError
+
+    gate = Gate.dev(SplitCfg())
+    kw: dict = {"rung": "L1", "model": RIDGE, "target_col": "target_demeaned", "years": [1995], "features": FEATS,
+                "out_root": tmp_path, "gate": gate}
+    walk_forward(synthetic_panel(seed=0), **kw)
+    with pytest.raises(StaleCacheError, match="1995"):
+        walk_forward(synthetic_panel(seed=1), **kw)
+
+
+def test_walk_forward_refuses_cache_without_provenance(tmp_path: Path) -> None:
+    from alpha.provenance import StaleCacheError
+
+    gate = Gate.dev(SplitCfg())
+    kw: dict = {"rung": "L1", "model": RIDGE, "target_col": "target_demeaned", "years": [1995], "features": FEATS,
+                "out_root": tmp_path, "gate": gate}
+    d = walk_forward(synthetic_panel(), **kw)
+    meta = json.loads((d / "1995.json").read_text(encoding="utf-8"))
+    meta.pop("inputs")
+    (d / "1995.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(StaleCacheError):
+        walk_forward(synthetic_panel(), **kw)
+
+
+def test_walk_forward_extension_keeps_earlier_years(tmp_path: Path) -> None:
+    gate = Gate.dev(SplitCfg())
+    kw: dict = {"rung": "L1", "model": RIDGE, "target_col": "target_demeaned", "features": FEATS,
+                "out_root": tmp_path, "gate": gate}
+    full = synthetic_panel(last="1996-11-30")
+    d = walk_forward(full[full["eom"] <= "1995-11-30"], years=[1995], **kw)
+    stamp = (d / "1995.parquet").stat().st_mtime_ns
+    walk_forward(full, years=[1995, 1996], **kw)  # same rows through 1995-11
+    assert (d / "1995.parquet").stat().st_mtime_ns == stamp and (d / "1996.parquet").exists()

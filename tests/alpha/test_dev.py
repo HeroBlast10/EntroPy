@@ -5,6 +5,7 @@ import dataclasses
 import json
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from alpha.dev import DevPaths, evaluate_stage, trial_settings, trials_stage
@@ -61,3 +62,20 @@ def test_shard_selects_disjoint_slices() -> None:
     parts = [shard_grid(TRIAL_GRID, f"{i}/4") for i in range(4)]
     assert sum(len(p) for p in parts) == len(TRIAL_GRID)
     assert shard_grid(TRIAL_GRID, "") == list(TRIAL_GRID)
+
+def test_trial_matrix_reads_the_latest_run_of_each_trial(tmp_path: Path) -> None:
+    # Review I2: PBO and the DSR must use the newest re-run, located through its logged run directory.
+    from alpha.dev import _trial_matrix, trial_sharpes
+    from alpha.explog import log_run, read_log
+
+    p, runs = tmp_path / "log.csv", tmp_path / "runs"
+    for run, sr in (("L1-old", 1.0), ("L1-new", 0.5)):
+        log_run(p, kind="trial", rung="L1", config={"x": 1}, metrics={"net_sharpe": sr}, window="dev",
+                versions={"run": run})
+    (runs / "L1-new").mkdir(parents=True)
+    dates = pd.bdate_range("2000-01-03", periods=5)
+    pd.DataFrame({"date": dates, "net_ret": 0.01}).to_parquet(runs / "L1-new" / "daily.parquet")
+    df = read_log(p)
+    matrix = _trial_matrix(df, runs)
+    assert matrix.shape == (5, 1) and np.allclose(matrix.iloc[:, 0], 0.01)
+    assert trial_sharpes(df) == [0.5]

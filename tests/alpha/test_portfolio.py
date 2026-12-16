@@ -72,7 +72,9 @@ def test_run_strategy_logs_once_per_config(tmp_path: Path) -> None:
     b = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), **kw)
     rows = read_log(log)
     assert len(rows) == 2 and a.config_hash == b.config_hash and rows["config_hash"].nunique() == 1
-    assert (tmp_path / "runs" / f"L1-{a.config_hash}" / "rebalances.parquet").exists()
+    import json
+
+    assert (tmp_path / "runs" / json.loads(rows["versions"].iloc[0])["run"] / "rebalances.parquet").exists()
     assert "share_at_adv_cap" in a.summary and abs(a.summary["avg_net_exposure"]) < 1e-3
 
 
@@ -111,14 +113,17 @@ def test_rebalancer_trades_only_the_trading_universe() -> None:
     assert abs(ref.get(9, 0.0)) < 1e-12
 
 
-def test_reuse_is_keyed_by_market_version(tmp_path: Path) -> None:
+def test_market_version_changes_the_run_not_the_trial(tmp_path: Path) -> None:
+    from alpha.explog import distinct_trials
+
     ctx, preds = _ctx()
     kw: dict = {"nav": 1e8, "window": (2000, 2000), "kind": "trial", "preds": preds,
                 "log_path": tmp_path / "log.csv", "runs_root": tmp_path / "runs", "reuse": True}
     a = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), ctx=ctx, **kw)
     newer = RunContext(panel=ctx.panel, market=ctx.market, fret=ctx.fret, resid=ctx.resid, market_id="v2")
     b = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), ctx=newer, **kw)
-    assert a.config_hash != b.config_hash
+    assert a.config_hash == b.config_hash and distinct_trials(tmp_path / "log.csv") == 1
+    assert len(list((tmp_path / "runs").glob("L1-*"))) == 2  # not reused across market versions
 
 
 def test_rebalancer_holds_when_optimizer_fails(monkeypatch: Any) -> None:

@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from alpha.protocol import Gate, config_hash
+from alpha.provenance import file_digest
 
 
 def _z(s: pd.Series, eom: pd.Series) -> pd.Series:
@@ -18,13 +19,19 @@ def _z(s: pd.Series, eom: pd.Series) -> pd.Series:
 
 def combine(pred_dirs: Sequence[Path], years: Iterable[int], gate: Gate, out_root: Path,
             rung: str = "L4") -> Path:
-    """Average the components' monthly z-scores (re-z-scored, clipped at 3); IC = mean component IC."""
+    """Average the components' monthly z-scores (re-z-scored, clipped at 3); IC = mean component IC.
+
+    A cached year is recomputed whenever a component's file for that year has changed.
+    """
     names = [Path(d).name for d in pred_dirs]
     out = Path(out_root) / f"{rung}-{config_hash({'rung': rung, 'components': names})}"
     out.mkdir(parents=True, exist_ok=True)
     for year in years:
         gate.check_year(year)
-        if (out / f"{year}.parquet").exists():
+        inputs = {Path(d).name: file_digest(Path(d) / f"{year}.parquet") for d in pred_dirs}
+        meta_path = out / f"{year}.json"
+        if (out / f"{year}.parquet").exists() and meta_path.exists() and \
+                json.loads(meta_path.read_text(encoding="utf-8")).get("inputs") == inputs:
             continue
         frames, ics = [], []
         for d in pred_dirs:
@@ -39,6 +46,6 @@ def combine(pred_dirs: Sequence[Path], years: Iterable[int], gate: Gate, out_roo
         if all("raw" in f for f in frames):
             result["raw"] = pd.concat([f["raw"] for f in frames], axis=1).mean(axis=1).to_numpy()
         result.to_parquet(out / f"{year}.parquet", index=False)
-        (out / f"{year}.json").write_text(json.dumps({"params": {"components": names}, "valid_loss": float("nan"),
-                                                      "valid_ic": float(np.mean(ics))}), encoding="utf-8")
+        meta_path.write_text(json.dumps({"params": {"components": names}, "valid_loss": float("nan"),
+                                         "valid_ic": float(np.mean(ics)), "inputs": inputs}), encoding="utf-8")
     return out

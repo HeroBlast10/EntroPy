@@ -14,7 +14,7 @@ from typing import Any
 
 import pandas as pd
 
-from alpha.explog import read_log
+from alpha.explog import latest_trials, read_log
 from alpha.protocol import file_sha256, tree_hash
 from alpha.protocol_doc import DEV_FLOOR, LAMBDA_TC_GRID
 
@@ -38,7 +38,7 @@ TRIAL_GRID: list[dict[str, Any]] = _grid()
 
 def select_frozen(log: pd.DataFrame) -> dict[str, dict[str, Any]]:
     """Best DEV trial per rung under the preregistered rule."""
-    trials = log[log["kind"] == "trial"].drop_duplicates("config_hash", keep="last")
+    trials = latest_trials(log)
     rows = []
     for _, r in trials.iterrows():
         cfg = json.loads(r["config_json"])
@@ -76,7 +76,7 @@ def write_freeze(selected: dict[str, dict[str, Any]], log_path: Path, cuts: Sequ
     if out.exists():
         raise FileExistsError(f"{out} exists; a re-freeze must be logged in research/alpha/DEVIATIONS.md first")
     log_df = read_log(log_path)
-    trials = log_df[log_df["kind"] == "trial"].drop_duplicates("config_hash", keep="last")
+    trials = latest_trials(log_df)
     dev = dev_summary or {}
     frozen = {
         "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),

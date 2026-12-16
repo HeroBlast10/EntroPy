@@ -21,7 +21,7 @@ from alpha.evaluation.attribution import ff_attribution, realized_beta, theme_at
 from alpha.evaluation.inference import deflated_sharpe_ratio, paired_block_bootstrap, pbo_cscv
 from alpha.evaluation.metrics import summarize
 from alpha.evaluation.report import fig_capacity, fig_ladder, fig_pnl, fig_themes, write_tables
-from alpha.explog import LOG_PATH, read_log
+from alpha.explog import LOG_PATH, latest_trials, read_log
 from alpha.freeze import SELECT_NAV, TRIAL_GRID, select_frozen
 from alpha.portfolio import RUNS_ROOT, RunContext, RunResult, run_strategy
 from alpha.protocol import Gate
@@ -92,14 +92,21 @@ def _slice(r: RunResult, lo: int, hi: int) -> RunResult | None:
 
 
 def _trial_matrix(log_df: pd.DataFrame, runs_root: Path) -> pd.DataFrame:
-    trials = log_df[(log_df["kind"] == "trial") & (log_df["window"] == "dev")].drop_duplicates("config_hash")
+    """Daily net returns of every DEV-window trial's newest run (the PBO matrix columns)."""
+    trials = latest_trials(log_df)
     cols = {}
-    for _, row in trials.iterrows():
-        path = Path(runs_root) / f"{row['rung']}-{row['config_hash']}" / "daily.parquet"
+    for _, row in trials[trials["window"] == "dev"].iterrows():
+        versions = json.loads(row["versions"]) if row["versions"] else {}
+        path = Path(runs_root) / versions.get("run", f"{row['rung']}-{row['config_hash']}") / "daily.parquet"
         if path.exists():
             d = pd.read_parquet(path)
             cols[row["config_hash"]] = d.set_index(pd.to_datetime(d["date"]))["net_ret"]
     return pd.DataFrame(cols)
+
+
+def trial_sharpes(log_df: pd.DataFrame) -> list[float]:
+    """DEV net Sharpe of every distinct trial's newest run (N and the variance in the deflated SR)."""
+    return [float(x) for x in latest_trials(log_df)["net_sharpe"]]
 
 
 def importance_by_year(ctx: RunContext, selected: Mapping[str, Mapping[str, Any]], settings: Settings,
@@ -189,7 +196,7 @@ def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPa
     for prev, cur in pairwise(present):
         ladder_tests[f"{cur}_vs_{prev}"] = paired_block_bootstrap(
             _series(results[cur]), _series(results[prev]), settings.eval.bootstrap_block, settings.eval.bootstrap_n)
-    trial_sr = log_df[log_df["kind"] == "trial"].drop_duplicates("config_hash")["net_sharpe"].astype(float).tolist()
+    trial_sr = trial_sharpes(log_df)
     pbo: dict[str, Any] = {"pbo": float("nan")}
     if report_window is None:
         matrix = _trial_matrix(log_df, paths.runs_root)

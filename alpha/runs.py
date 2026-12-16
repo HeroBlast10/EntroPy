@@ -127,15 +127,18 @@ def reference_stage(settings: Settings, gate: Gate, market_file: str) -> None:
 
 
 def risk_inputs(market: Market, panel: pd.DataFrame, gate: Gate,
-                cache_dir: Path = DATA_ROOT / "panel") -> tuple[pd.DataFrame, np.ndarray]:
-    """Daily factor returns and residuals, cached under a key of the panel and market they came from."""
+                cache_dir: Path = DATA_ROOT / "panel", market_id: str = "") -> tuple[pd.DataFrame, np.ndarray]:
+    """Daily factor returns and residuals, cached under a content key of the inputs and the risk code."""
+    import hashlib
+
+    from alpha.provenance import code_version, frame_digest
     from alpha.risk import factor_returns
 
-    key = config_hash({
-        "open": gate.is_open, "rows": len(panel), "me": float(panel["me"].sum()),
-        "eoms": [str(panel["eom"].min()), str(panel["eom"].max())], "days": len(market.dates),
-        "last_day": str(market.dates.max()), "permnos": int(market.permnos.sum()),
-        "ret": float(np.nansum(market.ret[:: max(len(market.dates) // 50, 1)]))})
+    cols = ["eom", "permno", "me", "sector", *sorted(c for c in panel.columns if c.startswith("raw_"))]
+    ret_id = market_id or hashlib.sha256(np.ascontiguousarray(market.ret).tobytes()
+                                         + market.permnos.tobytes()).hexdigest()[:16]
+    key = config_hash({"open": gate.is_open, "panel": frame_digest(panel, cols), "market": ret_id,
+                       "days": [str(market.dates.min()), str(market.dates.max())], "code": code_version("risk.py")})
     fpath, rpath = Path(cache_dir) / f"fret_{key}.parquet", Path(cache_dir) / f"resid_{key}.npy"
     if fpath.exists() and rpath.exists():
         return pd.read_parquet(fpath).set_index("date"), np.load(rpath)
@@ -152,10 +155,11 @@ def load_context(gate: Gate, market_file: str) -> RunContext:
     path = DATA_ROOT / "panel" / market_file
     panel = load_monthly(gate)
     market = load_market(path, gate)
-    fret, resid = risk_inputs(market, panel, gate)
+    market_id = file_sha256(path)[:12]
+    fret, resid = risk_inputs(market, panel, gate, market_id=market_id)
     if "date" in fret.columns:
         fret = fret.set_index("date")
-    return RunContext(panel=panel, market=market, fret=fret, resid=resid, market_id=file_sha256(path)[:12])
+    return RunContext(panel=panel, market=market, fret=fret, resid=resid, market_id=market_id)
 
 
 def l4_dir(settings: Settings) -> Path:
@@ -173,17 +177,25 @@ def rung_pred_dir(settings: Settings) -> Path:
     return pred_dir(PRED_ROOT, settings.rung, model_for(settings), target_col(settings), CHARS)
 
 
-def alt_monthly(gate: Gate) -> pd.DataFrame:
-    """The 14 alternative-data signals per panel row, built once per gate and cached."""
-    from alpha.features_alt import build_alt_monthly
+ALT_SOURCES = ("crsp_daily", "ff_daily", "ibes_link", "ibes_detu", "ibes_actu", "ibes_recddet", "optionm_link",
+               "optionm_surface", "markit_monthly")
 
-    path = DATA_ROOT / "panel" / f"alt_{'full' if gate.is_open else 'dev'}.parquet"
-    if path.exists():
-        return gate.clip_monthly(pd.read_parquet(path))
-    market = load_market(DATA_ROOT / "panel" / f"market_{'full' if gate.is_open else 'dev'}.npz", gate)
-    alt = build_alt_monthly(DATA_ROOT, market, load_monthly(gate), gate)
-    write_parquet_atomic(alt, path)
-    return alt
+
+def alt_monthly(gate: Gate) -> pd.DataFrame:
+    """The 14 alternative-data signals per panel row, cached under a key of their inputs and code."""
+    from alpha.features_alt import build_alt_monthly
+    from alpha.provenance import cached_frame, code_version, file_digest, frame_digest
+
+    tag = "full" if gate.is_open else "dev"
+    market_path = DATA_ROOT / "panel" / f"market_{tag}.npz"
+    panel = load_monthly(gate)
+    manifest = json.loads((DATA_ROOT / "manifest.json").read_text(encoding="utf-8"))
+    key = {"open": gate.is_open, "panel": frame_digest(panel, ["eom", "permno"]), "market": file_digest(market_path),
+           "raw": {n: manifest.get(n, {}).get("sha256", "") for n in ALT_SOURCES},
+           "code": code_version("alt_events.py", "features_alt.py")}
+    alt = cached_frame(DATA_ROOT / "panel" / f"alt_{tag}.parquet", key,
+                       lambda: build_alt_monthly(DATA_ROOT, load_market(market_path, gate), panel, gate))
+    return gate.clip_monthly(alt)
 
 
 def backtest_stage(settings: Settings, gate: Gate, market_file: str) -> RunResult:

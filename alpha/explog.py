@@ -4,6 +4,10 @@ Every portfolio-level DEV run appends one row. ``kind="trial"`` rows are candida
 that could be frozen: only distinct trial config hashes count toward the budget, toward N in the
 deflated Sharpe ratio, and as columns of the PBO matrix. ``kind="diagnostic"`` rows evaluate an
 existing trial (stresses, capacity, sub-periods) and never count.
+
+A trial's identity (``config_hash``) covers only its freezable knobs. The data and code it ran on
+go to the ``versions`` column, so a re-run after a data or code fix is the same trial (N does not
+grow) and every reader uses that trial's newest row (:func:`latest_trials`).
 """
 from __future__ import annotations
 
@@ -29,7 +33,8 @@ TRIAL_BUDGET = 60
 LOG_PATH = Path("research/alpha/experiment_log.csv")
 LOG_COLUMNS = ("utc", "git_sha", "dirty", "kind", "rung", "config_hash", "config_json", "window",
                "net_sharpe", "gross_sharpe", "ann_net_ret", "ann_vol", "max_dd", "turnover", "cost_bps",
-               "note")
+               "note", "versions")
+VERSION_KEYS = ("market",)  # legacy config keys that are versions, not knobs (moved by migrate_log)
 METRIC_KEYS = ("net_sharpe", "gross_sharpe", "ann_net_ret", "ann_vol", "max_dd", "turnover", "cost_bps")
 
 
@@ -74,7 +79,52 @@ def read_log(path: Path) -> pd.DataFrame:
     df = pd.read_csv(path, dtype={"git_sha": str, "config_hash": str, "note": str},
                      keep_default_na=False, na_values={c: [""] for c in METRIC_KEYS})
     df["dirty"] = df["dirty"].astype(str).eq("True")
+    if "versions" not in df:
+        df["versions"] = ""
     return df
+
+
+def latest_trials(log: pd.DataFrame) -> pd.DataFrame:
+    """One row per distinct trial: its most recent run (by ``utc``, then file order)."""
+    trials = log[log["kind"] == "trial"].reset_index(drop=True)
+    order = trials.assign(_pos=range(len(trials))).sort_values(["utc", "_pos"], kind="stable")
+    return order.drop_duplicates("config_hash", keep="last").drop(columns="_pos").sort_index()
+
+
+def _header(path: Path) -> list[str]:
+    with path.open(encoding="utf-8") as fh:
+        return next(csv.reader(fh), [])
+
+
+def migrate_log(path: Path) -> int:
+    """Rewrite a pre-``versions`` log: move :data:`VERSION_KEYS` out of each config into ``versions``.
+
+    Trial identities are recomputed from the remaining knobs; ``versions["run"]`` keeps the run
+    directory the row was written to. Metrics are untouched. Returns the number of rows migrated
+    (0 when the log is already current).
+    """
+    path = Path(path)
+    if not path.exists() or "versions" in _header(path):
+        return 0
+    with _locked(path):
+        with path.open(encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        for row in rows:
+            cfg = json.loads(row["config_json"])
+            versions = {k: cfg.pop(k) for k in VERSION_KEYS if k in cfg}
+            if versions:
+                versions["run"] = f"{row['rung']}-{row['config_hash']}"
+                row["config_hash"] = config_hash(cfg)
+                row["config_json"] = json.dumps(cfg, sort_keys=True, default=str)
+            row["versions"] = json.dumps(versions, sort_keys=True) if versions else ""
+        tmp = path.with_suffix(".migrating")
+        with tmp.open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(LOG_COLUMNS), lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(tmp, path)
+    log.info("migrated %d log rows in %s", len(rows), path)
+    return len(rows)
 
 
 def distinct_trials(path: Path) -> int:
@@ -84,8 +134,11 @@ def distinct_trials(path: Path) -> int:
 
 
 def log_run(path: Path, *, kind: Literal["trial", "diagnostic"], rung: str, config: Mapping[str, Any],
-            metrics: Mapping[str, float], window: str, note: str = "") -> str:
-    """Append one run to the log and return its config hash.
+            metrics: Mapping[str, float], window: str, note: str = "",
+            versions: Mapping[str, str] | None = None) -> str:
+    """Append one run to the log and return its config hash (the trial identity).
+
+    ``versions`` (data and code versions, the run directory) is recorded but never hashed.
 
     Raises:
         BudgetExceeded: a new distinct trial would exceed the budget (re-runs are always allowed).
@@ -100,11 +153,13 @@ def log_run(path: Path, *, kind: Literal["trial", "diagnostic"], rung: str, conf
         "utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "git_sha": sha, "dirty": bool(status), "kind": kind, "rung": rung, "config_hash": chash,
         "config_json": json.dumps(dict(config), sort_keys=True, default=str), "window": window,
-        "note": note,
+        "note": note, "versions": json.dumps(dict(versions), sort_keys=True) if versions else "",
     }
     row.update({k: metrics.get(k, "") for k in METRIC_KEYS})
     path.parent.mkdir(parents=True, exist_ok=True)
     with _locked(path):
+        if path.exists() and _header(path) != list(LOG_COLUMNS):
+            raise RuntimeError(f"{path} has an outdated header; run alpha.explog.migrate_log first")
         if kind == "trial":
             seen = read_log(path)
             known = set(seen.loc[seen["kind"] == "trial", "config_hash"])

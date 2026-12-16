@@ -18,6 +18,7 @@ import pandas as pd
 
 from alpha.models import FoldData, build_model, monthly_ic_matrix
 from alpha.protocol import Gate, config_hash
+from alpha.provenance import check_inputs, code_version, frame_digest
 from alpha.settings import ModelCfg
 
 log = logging.getLogger(__name__)
@@ -91,14 +92,30 @@ def pred_dir(out_root: Path, rung: str, model: ModelCfg, target_col: str, featur
     return Path(out_root) / f"{rung}-{key}"
 
 
+def fold_inputs(panel: pd.DataFrame, fold: Fold, target_col: str, features: Sequence[str]) -> dict[str, str]:
+    """What a fold's predictions depend on: the panel rows up to its last formation month, and the code."""
+    eom = panel["eom"]
+    rows = panel.iloc[: int(np.searchsorted(eom.to_numpy(), np.datetime64(fold.test_end), side="right"))] \
+        if eom.is_monotonic_increasing else panel[eom <= fold.test_end]
+    return {"panel": frame_digest(rows, ["eom", "permno", target_col, *features]),
+            "code": code_version("models", "train.py")}
+
+
 def walk_forward(panel: pd.DataFrame, *, rung: str, model: ModelCfg, target_col: str, years: Iterable[int],
                  features: Sequence[str], out_root: Path, gate: Gate) -> Path:
-    """Fit one model per holding year (selected on validation MSE) and cache its OOS scores."""
+    """Fit one model per holding year (selected on validation MSE) and cache its OOS scores.
+
+    A cached year is reused only if it was built from the same panel rows and code
+    (:func:`fold_inputs`); otherwise :class:`alpha.provenance.StaleCacheError` is raised.
+    """
     out = pred_dir(out_root, rung, model, target_col, features)
     out.mkdir(parents=True, exist_ok=True)
     for fold in make_folds(years):
         gate.check_year(fold.year)
+        inputs = fold_inputs(panel, fold, target_col, features)
         if (out / f"{fold.year}.parquet").exists():
+            meta = json.loads((out / f"{fold.year}.json").read_text(encoding="utf-8"))
+            check_inputs(f"{out.name}/{fold.year}", meta.get("inputs"), inputs)
             continue
         train = fold_data(panel, fold, "train", features, target_col)
         valid = fold_data(panel, fold, "valid", features, target_col)
@@ -118,7 +135,7 @@ def walk_forward(panel: pd.DataFrame, *, rung: str, model: ModelCfg, target_col:
         pd.DataFrame({"eom": test.eom, "permno": test.permno, "score": score, "raw": raw}).to_parquet(
             out / f"{fold.year}.parquet", index=False)
         (out / f"{fold.year}.json").write_text(json.dumps(
-            {"params": params, "valid_loss": loss, "valid_ic": valid_ic}), encoding="utf-8")
+            {"params": params, "valid_loss": loss, "valid_ic": valid_ic, "inputs": inputs}), encoding="utf-8")
         fitted.save(out / f"model_{fold.year}")
         log.info("%s %d: params %s valid IC %.4f", out.name, fold.year, params, valid_ic)
     return out

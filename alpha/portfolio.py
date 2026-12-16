@@ -42,7 +42,7 @@ class RunContext:
     market: Market
     fret: pd.DataFrame
     resid: np.ndarray
-    market_id: str = ""  # identity of the market arrays; part of every run's config hash
+    market_id: str = ""  # identity of the market arrays; part of every run directory's key
 
 
 @dataclass(frozen=True, eq=False)
@@ -120,8 +120,11 @@ def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float,
                  runs_root: Path = RUNS_ROOT, reuse: bool = False) -> RunResult:
     """Backtest one configuration over holding years ``window`` and log it.
 
-    With ``reuse`` a finished run of the identical configuration is loaded instead (not re-logged).
+    ``config`` holds the trial's knobs and hashes to its identity. The run directory is keyed by the
+    knobs plus the market and code versions, so ``reuse`` (load a finished run instead of re-running;
+    not re-logged) never returns a run made on other data or code.
     """
+    from alpha.provenance import code_version
     from alpha.runs import window_label
 
     lo, hi = window
@@ -132,10 +135,11 @@ def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float,
     cost = settings.costs
     config = {"rung": settings.rung, "preds": Path(preds_dir).name, "target": settings.target,
               "portfolio": dataclasses.asdict(pcfg), "costs": dataclasses.asdict(cost), "nav": nav,
-              "size_groups": list(settings.universe.size_groups), "window": [lo, hi], "lag": lag,
-              "market": ctx.market_id}
+              "size_groups": list(settings.universe.size_groups), "window": [lo, hi], "lag": lag}
     chash = config_hash(config)
-    run_dir = Path(runs_root) / f"{settings.rung}-{chash}"
+    versions = {"market": ctx.market_id, "code": code_version(".")}
+    run_dir = Path(runs_root) / f"{settings.rung}-{config_hash({**config, **versions})}"
+    versions["run"] = run_dir.name
     if reuse and (run_dir / "summary.json").exists():
         saved = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
         return RunResult(chash, pd.read_parquet(run_dir / "daily.parquet"), saved["summary"])
@@ -156,7 +160,7 @@ def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float,
     (run_dir / "summary.json").write_text(json.dumps({"config": config, "summary": summary}, indent=2,
                                                      default=str), encoding="utf-8")
     log_run(log_path, kind=kind, rung=settings.rung, config=config, window=window_label(window), note=note,
-            metrics={"net_sharpe": summary["net_sharpe"], "gross_sharpe": summary["gross_sharpe"],
+            versions=versions, metrics={"net_sharpe": summary["net_sharpe"], "gross_sharpe": summary["gross_sharpe"],
                      "ann_net_ret": summary["ann_net_return"], "ann_vol": summary["ann_vol"],
                      "max_dd": summary["max_drawdown"], "turnover": summary["ann_turnover"],
                      "cost_bps": summary["total_cost_bps_ann"]})
