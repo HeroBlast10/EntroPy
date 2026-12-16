@@ -75,6 +75,8 @@ def make_rebalancer(preds: pd.DataFrame, ctx: RunContext, settings: Settings, na
             return current * 0.0
         info = rows[eom]
         info = info[info["size_grp"].isin(settings.universe.size_groups) & info.index.isin(col)]
+        if "in_trading" in info:
+            info = info[info["in_trading"].astype(bool)]
         sc = scores[eom].reindex(info.index)
         info = info[sc["score"].notna()]
         held = current.index[current.abs() > 1e-12]

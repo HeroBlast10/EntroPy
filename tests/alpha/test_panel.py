@@ -84,3 +84,25 @@ def test_load_monthly_clips_under_dev_gate(tmp_path: Path) -> None:
 def test_universe_requires_a_crsp_permno() -> None:
     df = _jkp(3).assign(permno=[1.0, np.nan, 3.0])
     assert build_universe(df, UniverseCfg()).tolist() == [True, False, True]
+
+
+def test_ff49_sector_fallback() -> None:
+    gics = pd.Series([np.nan, np.nan, 45102010.0])
+    out = gics_sector(gics, pd.Series([np.nan, np.nan, np.nan]), pd.Series([45.0, 36.0, 45.0]))
+    assert out.tolist() == [40, 45, 45]  # Banks -> Financials, Software -> IT, GICS wins when present
+
+
+def test_panel_keeps_model_universe_with_trading_flag() -> None:
+    from alpha.data.jkp import CHARS
+    from alpha.panel import build_monthly_panel
+
+    n = 6
+    jkp = pd.DataFrame({c: np.linspace(0, 1, n) for c in CHARS})
+    jkp = jkp.assign(eom=pd.Timestamp("1990-01-31"), permno=np.arange(n), id=[str(i) for i in range(n)],
+                     gvkey="1", me=100.0, size_grp=["small", "large", "mega", "small", "large", "micro"],
+                     gics=np.nan, ff49=45.0, ret_exc_lead1m=0.01, ret_exc=0.0)
+    jkp["prc"], jkp["dolvol_126d"] = 10.0, [2e6, 2e6, 2e6, 0.5e6, np.nan, 2e6]
+    panel = build_monthly_panel(jkp, UniverseCfg()).set_index("permno")
+    assert list(panel.index) == [0, 1, 2, 3, 4]  # micro dropped entirely
+    assert panel["in_trading"].tolist() == [True, True, True, False, False]
+    assert (panel["sector"] == 40).all() and panel["ret_1_0"].min() == -1.0 and panel["ret_1_0"].max() == 1.0

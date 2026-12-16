@@ -68,6 +68,8 @@ def make_reference_rebalancer(preds: pd.DataFrame, panel: pd.DataFrame,
         if eom not in scores or eom not in rows:
             return pd.Series(0.0, index=current.index)
         info = rows[eom]
+        if "in_trading" in info:
+            info = info[info["in_trading"].astype(bool)]
         s = scores[eom].reindex(info.index)
         return rank_weighted(s, info["sector"], shrunk_beta(info["raw_beta_60m"]), gross, max_weight)
 

@@ -94,3 +94,17 @@ def test_run_strategy_reuse_skips_finished_runs(tmp_path: Path) -> None:
     again = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), reuse=True, **kw)
     assert len(read_log(tmp_path / "log.csv")) == 1
     assert again.summary["net_sharpe"] == first.summary["net_sharpe"] and len(again.daily) == len(first.daily)
+
+
+def test_rebalancer_trades_only_the_trading_universe() -> None:
+    from alpha.reference import make_reference_rebalancer
+
+    ctx, preds = _ctx()
+    panel = ctx.panel.assign(in_trading=ctx.panel["permno"] != 9)
+    ctx = RunContext(panel=panel, market=ctx.market, fret=ctx.fret, resid=ctx.resid)
+    day = ctx.market.dates[ctx.market.dates <= pd.Timestamp("2000-03-31")][-1]
+    current = pd.Series(0.0, index=ctx.market.permnos)
+    w = make_rebalancer(preds, ctx, _settings(), nav=1e8, records=[])(day, current)
+    assert abs(w.get(9, 0.0)) < 1e-12 and (w.abs() > 1e-6).sum() > 10
+    ref = make_reference_rebalancer(preds, panel, {day: pd.Timestamp("2000-03-31")})(day, current)
+    assert abs(ref.get(9, 0.0)) < 1e-12

@@ -105,8 +105,9 @@ def reference_stage(settings: Settings, gate: Gate, market_file: str) -> None:
     daily = run(market, make_reference_rebalancer(preds, panel, day_to_eom), sorted(day_to_eom), cfg,
                 start=f"{lo}-01-01", end=f"{hi}-12-31")
     summary = summarize(daily)
-    pred_stats = predictive(preds, panel, target_col(settings))
-    deciles = {w: decile_spread(preds, panel, w) for w in ("ew", "vw")}
+    trading = panel[panel["in_trading"]] if "in_trading" in panel else panel
+    pred_stats = predictive(preds, trading, target_col(settings))
+    deciles = {w: decile_spread(preds, trading, w) for w in ("ew", "vw")}
     config = {"kind": "reference_rank_weighted", "preds": pdir.name, "nav": cfg.nav_usd,
               "costs": dataclasses.asdict(settings.costs)}
     run_dir = RUNS_ROOT / f"ref-{config_hash(config)}"

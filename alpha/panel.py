@@ -26,13 +26,22 @@ STYLE_RAW = ("beta_60m", "market_equity", "be_me", "ret_12_1", "ret_1_0", "rvol_
              "gp_at", "at_gr1", "debt_me")
 ID_COLS = ("eom", "permno", "id", "gvkey", "me", "size_grp", "sector", "ff49", "ret_exc_lead1m")
 
+# Fama-French 49 industries -> GICS sectors, the last-resort sector before GICS history exists (about 1999).
+FF49_TO_GICS = {1: 30, 2: 30, 3: 30, 4: 30, 5: 30, 6: 25, 7: 25, 8: 50, 9: 30, 10: 25, 11: 35, 12: 35, 13: 35,
+                14: 15, 15: 15, 16: 25, 17: 15, 18: 20, 19: 15, 20: 20, 21: 20, 22: 20, 23: 25, 24: 20, 25: 20,
+                26: 20, 27: 15, 28: 15, 29: 10, 30: 10, 31: 55, 32: 50, 33: 25, 34: 20, 35: 45, 36: 45, 37: 45,
+                38: 45, 39: 15, 40: 15, 41: 20, 42: 20, 43: 25, 44: 25, 45: 40, 46: 40, 47: 60, 48: 40, 49: 20}
 
-def gics_sector(gics: pd.Series, fallback: pd.Series) -> pd.Series:
-    """Two-digit GICS sector from JKP ``gics``, else the Compustat fallback, else -1 (int8)."""
+
+def gics_sector(gics: pd.Series, fallback: pd.Series, ff49: pd.Series | None = None) -> pd.Series:
+    """Two-digit GICS sector from JKP ``gics``, else Compustat history, else FF49 mapped, else -1 (int8)."""
     g = pd.to_numeric(gics, errors="coerce").where(lambda s: s > 0)
     digits = np.floor(np.log10(g))
     sector = np.floor(g / 10 ** (digits - 1))
     sector = sector.fillna(pd.to_numeric(fallback, errors="coerce").reset_index(drop=True).set_axis(g.index))
+    if ff49 is not None:
+        mapped = pd.to_numeric(ff49, errors="coerce").reset_index(drop=True).set_axis(g.index).map(FF49_TO_GICS)
+        sector = sector.fillna(mapped)
     return sector.fillna(-1).astype("int8")
 
 
@@ -46,12 +55,16 @@ def gics_fallback(jkp: pd.DataFrame, gics_hist: pd.DataFrame) -> pd.Series:
     return pd.to_numeric(m.set_index("index")["gsector"], errors="coerce").reindex(jkp.index)
 
 
-def build_universe(jkp: pd.DataFrame, cfg: UniverseCfg) -> pd.Series:
-    """Universe membership decided with time-t data only (CRSP-linked, size group, price, dollar volume)."""
+def model_universe(jkp: pd.DataFrame, cfg: UniverseCfg) -> pd.Series:
+    """Rows used for fitting and ranking: CRSP-linked, size group and price, all at eom t."""
     has_permno = jkp["permno"].notna() if "permno" in jkp else pd.Series(True, index=jkp.index)
     return (has_permno & jkp["size_grp"].isin(cfg.size_groups)
-            & (pd.to_numeric(jkp["prc"], errors="coerce").abs() >= cfg.min_price)
-            & (pd.to_numeric(jkp["dolvol_126d"], errors="coerce") >= cfg.min_dolvol_usd))
+            & (pd.to_numeric(jkp["prc"], errors="coerce").abs() >= cfg.min_price))
+
+
+def build_universe(jkp: pd.DataFrame, cfg: UniverseCfg) -> pd.Series:
+    """Trading universe, decided with time-t data only: the model universe plus the dollar-volume floor."""
+    return model_universe(jkp, cfg) & (pd.to_numeric(jkp["dolvol_126d"], errors="coerce") >= cfg.min_dolvol_usd)
 
 
 def rank_transform(df: pd.DataFrame, by: pd.Series) -> pd.DataFrame:
@@ -80,18 +93,20 @@ def make_target(raw: pd.Series, eom: pd.Series, kind: Literal["demeaned", "rank_
 
 
 def build_monthly_panel(jkp: pd.DataFrame, cfg: UniverseCfg, gics_hist: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Universe rows with ranked features, both targets, sector and raw style characteristics."""
+    """Model-universe rows (``in_trading`` flags the trading universe) with ranked features, both targets,
+    sector and raw style characteristics."""
     jkp = jkp.reset_index(drop=True)
     fallback = gics_fallback(jkp, gics_hist) if gics_hist is not None else pd.Series(np.nan, index=jkp.index)
-    sector = gics_sector(jkp["gics"], fallback)
-    keep = build_universe(jkp, cfg).to_numpy()
+    sector = gics_sector(jkp["gics"], fallback, jkp.get("ff49"))
+    keep = model_universe(jkp, cfg).to_numpy()
+    trading = build_universe(jkp, cfg).to_numpy()[keep]
     rows = jkp.loc[keep].reset_index(drop=True)
     out = pd.DataFrame({
         "eom": pd.to_datetime(rows["eom"]), "permno": rows["permno"].astype("int64"),
         "id": rows["id"].astype(str), "gvkey": rows["gvkey"].astype(str),
         "me": pd.to_numeric(rows["me"], errors="coerce"), "size_grp": rows["size_grp"].astype(str),
         "sector": sector.loc[keep].to_numpy(), "ff49": pd.to_numeric(rows["ff49"], errors="coerce"),
-        "ret_exc_lead1m": pd.to_numeric(rows["ret_exc_lead1m"], errors="coerce"),
+        "ret_exc_lead1m": pd.to_numeric(rows["ret_exc_lead1m"], errors="coerce"), "in_trading": trading,
     })
     out["target_demeaned"] = make_target(out["ret_exc_lead1m"], out["eom"], "demeaned").to_numpy()
     out["target_rank_gauss"] = make_target(out["ret_exc_lead1m"], out["eom"], "rank_gauss").to_numpy()
