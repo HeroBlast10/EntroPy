@@ -87,7 +87,7 @@ def log_run(path: Path, *, kind: Literal["trial", "diagnostic"], rung: str, conf
     path.parent.mkdir(parents=True, exist_ok=True)
     new = not path.exists()
     with path.open("a", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(LOG_COLUMNS))
+        writer = csv.DictWriter(fh, fieldnames=list(LOG_COLUMNS), lineterminator="\n")
         if new:
             writer.writeheader()
         writer.writerow(row)
