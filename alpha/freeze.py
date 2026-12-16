@@ -6,11 +6,16 @@ go to the lower lambda_tc, then to the demeaned target.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
+from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+from alpha.explog import read_log
+from alpha.protocol import file_sha256, tree_hash
 from alpha.protocol_doc import DEV_FLOOR, LAMBDA_TC_GRID
 
 TARGETS = ("demeaned", "rank_gauss")
@@ -58,3 +63,29 @@ def select_frozen(log: pd.DataFrame) -> dict[str, dict[str, Any]]:
 def dev_floor_ok(selected: dict[str, dict[str, Any]]) -> bool:
     """True when the headline (L4) DEV net Sharpe at $100M reaches the preregistered floor."""
     return float(selected["L4"]["net_sharpe"]) >= DEV_FLOOR
+
+
+def write_freeze(selected: dict[str, dict[str, Any]], log_path: Path, cuts: Sequence[str], out: Path,
+                 code_roots: Sequence[Path] = (Path("alpha"), Path("conf/alpha")),
+                 dev_summary: dict[str, Any] | None = None) -> str:
+    """Write ``freeze.json`` (never overwritten; a re-freeze is a logged deviation) and return its sha256.
+
+    The sha is the TEST unlock token; ``code_hash`` pins every ``*.py``/``*.yaml`` under ``code_roots``.
+    """
+    out = Path(out)
+    if out.exists():
+        raise FileExistsError(f"{out} exists; a re-freeze must be logged in research/alpha/DEVIATIONS.md first")
+    log_df = read_log(log_path)
+    trials = log_df[log_df["kind"] == "trial"].drop_duplicates("config_hash", keep="last")
+    dev = dev_summary or {}
+    frozen = {
+        "created_utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "selected": selected, "headline": "L4", "cuts": list(cuts),
+        "code_hash": tree_hash(code_roots), "n_trials": int(len(trials)),
+        "trial_sharpes": [float(x) for x in trials["net_sharpe"].astype(float)],
+        "dsr_l4": float(dev.get("dsr", {}).get("dsr", float("nan"))),
+        "pbo": float(dev.get("pbo", {}).get("pbo", float("nan"))), "dev_summary": dev,
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(frozen, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8", newline="\n")
+    return file_sha256(out)

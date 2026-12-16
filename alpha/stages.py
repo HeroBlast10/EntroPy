@@ -158,6 +158,23 @@ def _evaluate(settings: Settings) -> None:
     evaluate_stage(settings, gate, load_context(gate, market_path(gate).name), themes=themes)
 
 
+def _freeze(settings: Settings) -> None:
+    """Write research/alpha/freeze.json from the log and the DEV evaluation (never overwrites)."""
+    import json
+
+    from alpha.explog import LOG_PATH, read_log
+    from alpha.freeze import dev_floor_ok, select_frozen, write_freeze
+
+    selected = select_frozen(read_log(LOG_PATH))
+    if not dev_floor_ok(selected):
+        raise RuntimeError("L4 DEV net Sharpe is below the preregistered floor: consult the owner before freezing")
+    dev_path = Path("research/alpha/results/dev/summary.json")
+    cuts_path = Path("research/alpha/cuts.json")
+    sha = write_freeze(selected, LOG_PATH, json.loads(cuts_path.read_text()) if cuts_path.exists() else [],
+                       FREEZE_PATH, CODE_ROOTS, json.loads(dev_path.read_text(encoding="utf-8")))
+    log.info("froze %s; TEST unlock token (sha256): %s", FREEZE_PATH, sha)
+
+
 def _test(settings: Settings) -> None:
     from alpha.oos import run_test
 
@@ -173,7 +190,8 @@ def _holdout(settings: Settings) -> None:
 
 STAGES: dict[str, Callable[[Settings], None]] = {
     "pull": _pull, "panel": _panel, "market": _market, "train": _train, "reference": _reference,
-    "backtest": _backtest, "trials": _trials, "evaluate": _evaluate, "test": _test, "holdout": _holdout}
+    "backtest": _backtest, "trials": _trials, "evaluate": _evaluate, "test": _test, "holdout": _holdout,
+    "freeze": _freeze}
 
 
 def run_stage(settings: Settings) -> None:
