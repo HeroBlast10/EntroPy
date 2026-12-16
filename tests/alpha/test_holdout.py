@@ -64,3 +64,12 @@ def test_holdout_portfolio_country_neutral() -> None:
     assert port["gross"].abs().max() < 1e-9 and (port["net"] <= port["gross"] + 1e-12).all()
     good = holdout.holdout_portfolio(scores, panel, holdout.FLAT_COSTS)
     assert good["gross"].mean() > 0 and len(holdout.pooled(good)) == good["month"].nunique()
+
+def test_holdout_decile_spreads_in_usd() -> None:
+    # Review I5: the holdout reports USD top-minus-bottom decile spreads per country (spec 4.12 item 8).
+    from alpha.holdout import decile_spreads
+
+    panel = _intl()
+    scores = panel[["eom", "excntry", "id"]].assign(score=panel["ret_exc_lead1m"])
+    spreads = decile_spreads(scores, panel)
+    assert set(spreads["excntry"]) == {"JPN", "GBR"} and (spreads["spread"] > 0).all()

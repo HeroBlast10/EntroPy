@@ -59,7 +59,16 @@ class Gate:
 
     @classmethod
     def dev(cls, splits: SplitCfg) -> Gate:
-        """The default, locked gate: DEV window, US only."""
+        """The default, locked gate: DEV window, US only.
+
+        The split boundaries are protocol constants (``SplitCfg()``): an override may tighten them
+        (shorter synthetic windows in tests) but never widen the gate.
+        """
+        base = SplitCfg()
+        if (pd.Timestamp(splits.dev_last_day) > pd.Timestamp(base.dev_last_day)
+                or pd.Timestamp(splits.dev_last_formation) > pd.Timestamp(base.dev_last_formation)
+                or int(splits.dev_years[1]) > int(base.dev_years[1])):
+            raise LockError("the DEV split boundaries are protocol constants; overrides may not widen them")
         return cls(False, pd.Timestamp(splits.dev_last_day), pd.Timestamp(splits.dev_last_formation),
                    int(splits.dev_years[1]))
 

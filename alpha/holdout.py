@@ -98,3 +98,15 @@ def holdout_portfolio(scores: pd.DataFrame, panel: pd.DataFrame, flat_costs: Map
 def pooled(port: pd.DataFrame) -> pd.DataFrame:
     """Equal-weight average across countries each month."""
     return port.groupby("month")[["gross", "net", "turnover"]].mean().reset_index()
+
+
+def decile_spreads(scores: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
+    """Equal-weighted top-minus-bottom score decile next-month USD excess return, per country-month."""
+    df = scores.merge(panel[["eom", "excntry", "id", "ret_exc_lead1m"]], on=["eom", "excntry", "id"])
+    df = df.dropna(subset=["score", "ret_exc_lead1m"])
+    df = df[df.groupby(["eom", "excntry"])["score"].transform("size") >= 10]
+    df["decile"] = df.groupby(["eom", "excntry"])["score"].transform(
+        lambda s: pd.qcut(s.rank(method="first"), 10, labels=False))
+    legs = df[df["decile"].isin([0, 9])].groupby(["eom", "excntry", "decile"])["ret_exc_lead1m"].mean().unstack()
+    return (legs[9] - legs[0]).rename("spread").reset_index()
+

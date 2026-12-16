@@ -85,3 +85,14 @@ def test_config_hash_is_order_invariant() -> None:
     assert config_hash({"a": 1, "b": 2}) == config_hash({"b": 2, "a": 1})
     assert len(config_hash({"a": 1})) == 12
     assert config_hash({"a": 1}) != config_hash({"a": 2})
+
+@pytest.mark.parametrize("override", [{"dev_last_day": "2016-06-30"}, {"dev_last_formation": "2016-05-31"},
+                                      {"dev_years": (1995, 2016)}])
+def test_dev_gate_refuses_loosened_splits(override: dict) -> None:
+    # Review I4: a CLI override of the split boundaries must not widen the locked gate.
+    with pytest.raises(LockError):
+        Gate.dev(SplitCfg(**override))
+
+
+def test_dev_gate_accepts_tighter_splits() -> None:
+    assert Gate.dev(SplitCfg(dev_years=(2000, 2000))).last_year == 2000

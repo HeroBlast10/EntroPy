@@ -6,9 +6,11 @@ go to the lower lambda_tc, then to the demeaned target.
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
-from collections.abc import Sequence
+import platform
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ import pandas as pd
 from alpha.explog import latest_trials, read_log
 from alpha.protocol import file_sha256, tree_hash
 from alpha.protocol_doc import DEV_FLOOR, LAMBDA_TC_GRID
+from alpha.settings import Settings
 
 TARGETS = ("demeaned", "rank_gauss")
 DEV, ALT_DEV = (1995, 2015), (2005, 2015)
@@ -45,7 +48,8 @@ def select_frozen(log: pd.DataFrame) -> dict[str, dict[str, Any]]:
         want = "alt_dev" if r["rung"] == "L5" else "dev"
         if r["window"] != want or float(cfg.get("nav", 0)) != SELECT_NAV:
             continue
-        rows.append({"rung": r["rung"], "config_hash": r["config_hash"], "net_sharpe": float(r["net_sharpe"]),
+        run = json.loads(r["versions"]).get("run", "") if r["versions"] else ""
+        rows.append({"rung": r["rung"], "config_hash": r["config_hash"], "net_sharpe": float(r["net_sharpe"]), "run": run,
                      "target": cfg.get("target", "demeaned"), "lambda_tc": float(cfg["portfolio"]["lambda_tc"]),
                      "w_alt": float(cfg["portfolio"].get("w_alt", 0.0)), "config": cfg})
     out: dict[str, dict[str, Any]] = {}
@@ -65,9 +69,31 @@ def dev_floor_ok(selected: dict[str, dict[str, Any]]) -> bool:
     return float(selected["L4"]["net_sharpe"]) >= DEV_FLOOR
 
 
+FROZEN_GROUPS = ("splits", "universe", "portfolio", "costs", "eval")
+
+
+def frozen_settings(settings: Settings) -> dict[str, Any]:
+    """The settings groups TEST must reuse unchanged (per-rung knobs come from ``selected``)."""
+    return json.loads(json.dumps({g: dataclasses.asdict(getattr(settings, g)) for g in FROZEN_GROUPS}, default=str))
+
+
+def pin_files(paths: Iterable[Path]) -> dict[str, str]:
+    """sha256 of each file, keyed by its POSIX path."""
+    return {Path(p).as_posix(): file_sha256(Path(p)) for p in sorted(paths)}
+
+
+def environment() -> dict[str, Any]:
+    """Python version and installed package versions (the freeze's reproducibility record)."""
+    from importlib import metadata
+
+    pkgs = {d.metadata["Name"]: d.version for d in metadata.distributions() if d.metadata["Name"]}
+    return {"python": platform.python_version(), "platform": platform.platform(), "packages": dict(sorted(pkgs.items()))}
+
+
 def write_freeze(selected: dict[str, dict[str, Any]], log_path: Path, cuts: Sequence[str], out: Path,
                  code_roots: Sequence[Path] = (Path("alpha"), Path("conf/alpha")),
-                 dev_summary: dict[str, Any] | None = None) -> str:
+                 dev_summary: dict[str, Any] | None = None, settings: Settings | None = None,
+                 pins: Mapping[str, str] | None = None, protocol: Path | None = None) -> str:
     """Write ``freeze.json`` (never overwritten; a re-freeze is a logged deviation) and return its sha256.
 
     The sha is the TEST unlock token; ``code_hash`` pins every ``*.py``/``*.yaml`` under ``code_roots``.
@@ -85,6 +111,9 @@ def write_freeze(selected: dict[str, dict[str, Any]], log_path: Path, cuts: Sequ
         "trial_sharpes": [float(x) for x in trials["net_sharpe"].astype(float)],
         "dsr_l4": float(dev.get("dsr", {}).get("dsr", float("nan"))),
         "pbo": float(dev.get("pbo", {}).get("pbo", float("nan"))), "dev_summary": dev,
+        "settings": frozen_settings(settings) if settings is not None else None,
+        "inputs": {"preds": dict(pins or {})}, "environment": environment(),
+        "protocol_sha": file_sha256(protocol) if protocol is not None and Path(protocol).exists() else None,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(frozen, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8", newline="\n")

@@ -151,3 +151,39 @@ def fig_themes(importance: pd.DataFrame, attribution: pd.Series, path: Path) -> 
     right.set_title("Loading on theme returns", color=TEXT, fontsize=10, loc="left")
     _style(right)
     return _save(fig, path)
+
+
+HEADLINE_COLS = ("net_sharpe", "gross_sharpe", "ann_net_return", "ann_vol", "max_drawdown", "ann_turnover",
+                 "total_cost_bps_ann")
+REPORT_FIGURES = ("fig_pnl.png", "fig_ladder.png", "fig_capacity.png", "fig_themes.png")
+
+
+def report_stage(results_root: Path, out_dir: Path) -> pd.DataFrame:
+    """``headline.csv`` (DEV, TEST and holdout per rung) plus the four figures, from published results.
+
+    Figures come from the TEST results when published, else from DEV. Nothing is recomputed, so the
+    README's numbers and these files cannot disagree.
+    """
+    import json
+    import shutil
+
+    root, out = Path(results_root), Path(out_dir)
+    rows: dict[str, dict[str, Any]] = {}
+    for split in ("dev", "test"):
+        path = root / split / "summary.json"
+        if path.exists():
+            for rung, summ in json.loads(path.read_text(encoding="utf-8")).get("rung_summaries", {}).items():
+                rows.setdefault(rung, {"rung": rung}).update({f"{split}_{c}": summ.get(c) for c in HEADLINE_COLS})
+    hold = root / "holdout" / "summary.json"
+    if hold.exists():
+        for rung, summ in json.loads(hold.read_text(encoding="utf-8")).items():
+            rows.setdefault(rung, {"rung": rung})["holdout_net_sharpe"] = summ.get("pooled_net_sharpe")
+    out.mkdir(parents=True, exist_ok=True)
+    table = pd.DataFrame(list(rows.values()))
+    table.to_csv(out / "headline.csv", index=False, lineterminator="\n")
+    src = root / "test" if (root / "test").exists() else root / "dev"
+    for name in REPORT_FIGURES:
+        if (src / name).exists():
+            shutil.copyfile(src / name, out / name)
+    return table
+

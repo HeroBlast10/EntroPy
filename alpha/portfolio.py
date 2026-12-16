@@ -50,6 +50,7 @@ class RunResult:
     config_hash: str
     daily: pd.DataFrame
     summary: dict[str, Any]
+    run: str = ""  # run directory name under the runs root
 
 
 def expected_alpha(score: np.ndarray, ic: float, spec_var_daily: np.ndarray,
@@ -142,7 +143,7 @@ def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float,
     versions["run"] = run_dir.name
     if reuse and (run_dir / "summary.json").exists():
         saved = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
-        return RunResult(chash, pd.read_parquet(run_dir / "daily.parquet"), saved["summary"])
+        return RunResult(chash, pd.read_parquet(run_dir / "daily.parquet"), saved["summary"], run_dir.name)
     records: list[dict[str, Any]] = []
     rebalance = make_rebalancer(preds, ctx, settings, nav, records)
     days = sorted(signal_map(ctx.market.dates, preds["eom"].unique()).values())
@@ -167,4 +168,4 @@ def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float,
     log.info("%s %s nav %.0e: net SR %.2f gross SR %.2f vol %.3f turnover %.1f cost %.0f bp",
              settings.rung, chash, nav, summary["net_sharpe"], summary["gross_sharpe"], summary["ann_vol"],
              summary["ann_turnover"], summary["total_cost_bps_ann"])
-    return RunResult(chash, daily, summary)
+    return RunResult(chash, daily, summary, run_dir.name)

@@ -139,6 +139,39 @@ def importance_by_year(ctx: RunContext, selected: Mapping[str, Mapping[str, Any]
     return out
 
 
+def predictive_table(ctx: RunContext, selected: Mapping[str, Mapping[str, Any]], settings: Settings, gate: Gate,
+                     pred_dir_for: Callable[[Settings], Path], windows: Mapping[str, tuple[int, int]]) -> pd.DataFrame:
+    """Per rung: rank IC/ICIR, OOS R^2, IC by size, EW/VW decile spreads and the rank-weighted reference book.
+
+    Spec 4.11 (predictive metrics) and 4.12 item 4 (reference portfolios), on the trading universe.
+    """
+    from alpha.backtest import EngineCfg, run, signal_map
+    from alpha.evaluation.metrics import predictive
+    from alpha.reference import decile_spread, make_reference_rebalancer
+    from alpha.runs import target_col
+    from alpha.train import load_predictions
+
+    trading = ctx.panel[ctx.panel["in_trading"].astype(bool)] if "in_trading" in ctx.panel else ctx.panel
+    rows = []
+    for rung, (lo, hi) in windows.items():
+        base = trial_settings(settings, {**selected[rung], "rung": rung})
+        preds = load_predictions(pred_dir_for(base), range(lo, hi + 1), gate)
+        stats = predictive(preds, trading, target_col(base))
+        row: dict[str, Any] = {"rung": rung, "window": f"{lo}-{hi}",
+                               **{k: stats[k] for k in ("ic_mean", "icir", "r2_oos", "n_months")},
+                               **{f"ic_{g}": stats["ic_by_size"].get(g, float("nan")) for g in ("small", "large", "mega")}}
+        for w in ("ew", "vw"):
+            spread = decile_spread(preds, trading, w)
+            row[f"decile_{w}_mean_m"] = float(spread.mean())
+            row[f"decile_{w}_sharpe"] = float(spread.mean() / spread.std() * 12 ** 0.5)
+        day_to_eom = {d: e for e, d in signal_map(ctx.market.dates, preds["eom"].unique()).items()}
+        daily = run(ctx.market, make_reference_rebalancer(preds, ctx.panel, day_to_eom), sorted(day_to_eom),
+                    EngineCfg(nav_usd=SELECT_NAV, cost=base.costs), start=f"{lo}-01-01", end=f"{hi}-12-31")
+        ref = summarize(daily)
+        rows.append(row | {"ref_net_sharpe": ref["net_sharpe"], "ref_gross_sharpe": ref["gross_sharpe"]})
+    return pd.DataFrame(rows)
+
+
 def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPaths = DevPaths(),
                    pred_dir_for: Callable[[Settings], Path] = rung_pred_dir,
                    themes: Mapping[str, Sequence[str]] | None = None, *,
@@ -207,7 +240,7 @@ def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPa
         "headline": head, "n_trials": len(trial_sr), "report_window": report_window,
         "rung_summaries": {r: res.summary for r, res in results.items()},
         "dsr": deflated_sharpe_ratio(_series(results[head]), trial_sr or [0.0]),
-        "pbo": pbo, "bootstrap_ladder": ladder_tests,
+        "pbo": pbo, "bootstrap_ladder": ladder_tests, "runs": {r: res.run for r, res in full.items()},
     }
     if Path(paths.ff_daily).exists():
         ff = pd.read_parquet(paths.ff_daily)
@@ -226,6 +259,10 @@ def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPa
     for rung, table in importance.items():
         table.to_csv(out / f"importance_{rung}.csv", lineterminator="\n")
     write_tables(results, out, capacity=capacity, stress=stress)
+    windows = {r: report_window or (int(selected[r]["config"]["window"][0]),
+                                    int(extend_to or selected[r]["config"]["window"][1])) for r in results}
+    predictive_table(ctx, selected, settings, gate, pred_dir_for, windows).to_csv(
+        out / "predictive.csv", index=False, lineterminator="\n")
     ladder = pd.read_csv(out / "ladder.csv")
     ladder["ci_low"] = ladder["net_sharpe"] - 1.96 * ladder["sharpe_se"]
     ladder["ci_high"] = ladder["net_sharpe"] + 1.96 * ladder["sharpe_se"]

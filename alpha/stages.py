@@ -165,7 +165,8 @@ def _freeze(settings: Settings) -> None:
     import json
 
     from alpha.explog import LOG_PATH, read_log
-    from alpha.freeze import dev_floor_ok, select_frozen, write_freeze
+    from alpha.freeze import dev_floor_ok, pin_files, select_frozen, write_freeze
+    from alpha.oos import PROTOCOL_PATH, prediction_files
 
     selected = select_frozen(read_log(LOG_PATH))
     if not dev_floor_ok(selected):
@@ -173,8 +174,48 @@ def _freeze(settings: Settings) -> None:
     dev_path = Path("research/alpha/results/dev/summary.json")
     cuts_path = Path("research/alpha/cuts.json")
     sha = write_freeze(selected, LOG_PATH, json.loads(cuts_path.read_text()) if cuts_path.exists() else [],
-                       FREEZE_PATH, CODE_ROOTS, json.loads(dev_path.read_text(encoding="utf-8")))
+                       FREEZE_PATH, CODE_ROOTS, json.loads(dev_path.read_text(encoding="utf-8")),
+                       settings=settings, pins=pin_files(prediction_files(selected, settings)),
+                       protocol=PROTOCOL_PATH)
     log.info("froze %s; TEST unlock token (sha256): %s", FREEZE_PATH, sha)
+
+
+def _rehearse(settings: Settings) -> None:
+    """DEV-only dry run of freeze -> test -> holdout -> report on the locked gate.
+
+    2014-2015 stand in for the TEST years and the US JKP file for the holdout markets; outputs go to
+    ``data/alpha/rehearsal`` with their own log. Finished DEV runs are reused from the runs root.
+    """
+    import dataclasses
+    import shutil
+
+    from alpha.evaluation.report import report_stage
+    from alpha.explog import LOG_PATH, read_log
+    from alpha.freeze import pin_files, select_frozen, write_freeze
+    from alpha.oos import PROTOCOL_PATH, OosPaths, holdout_stage, prediction_files, run_test
+    from alpha.protocol import LockError
+
+    gate = make_gate(settings)
+    if gate.is_open:
+        raise LockError("rehearse runs on the locked gate only; unset ALPHA_UNLOCK")
+    root = DATA_ROOT / "rehearsal"
+    shutil.rmtree(root, ignore_errors=True)
+    s = dataclasses.replace(settings, splits=dataclasses.replace(settings.splits, test_years=(2014, 2015)))
+    selected = select_frozen(read_log(LOG_PATH))
+    write_freeze(selected, LOG_PATH, [], root / "freeze.json", CODE_ROOTS, settings=s,
+                 pins=pin_files(prediction_files(selected, s)), protocol=PROTOCOL_PATH)
+    paths = OosPaths(freeze=root / "freeze.json", results=root / "results", log_path=root / "log.csv",
+                     intl_source=DATA_ROOT / "raw" / "jkp_us.parquet")
+    run_test(s, gate, market_path(gate).name, paths, rehearsal=True)
+    holdout_stage(s, gate, paths, rehearsal=True)
+    table = report_stage(paths.results, root / "figures")
+    log.info("rehearsal complete: %d headline rows in %s", len(table), root / "figures")
+
+
+def _report(settings: Settings) -> None:
+    from alpha.evaluation.report import report_stage
+
+    report_stage(Path("research/alpha/results"), Path("research/alpha/figures"))
 
 
 def _test(settings: Settings) -> None:
@@ -193,7 +234,7 @@ def _holdout(settings: Settings) -> None:
 STAGES: dict[str, Callable[[Settings], None]] = {
     "pull": _pull, "panel": _panel, "market": _market, "train": _train, "reference": _reference,
     "backtest": _backtest, "trials": _trials, "evaluate": _evaluate, "test": _test, "holdout": _holdout,
-    "freeze": _freeze}
+    "freeze": _freeze, "rehearse": _rehearse, "report": _report}
 
 
 def run_stage(settings: Settings) -> None:

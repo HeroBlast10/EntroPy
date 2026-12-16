@@ -36,3 +36,24 @@ def test_report_writes_all_artifacts(tmp_path: Path) -> None:
                        tmp_path / "themes.png")]
     for f in figs:
         assert f.exists() and f.stat().st_size > 10_000
+
+
+def test_report_stage_builds_the_headline_table(tmp_path: Path) -> None:
+    # Review I5: stage=report turns the published summaries into the README's numbers.
+    import json
+
+    from alpha.evaluation.report import report_stage
+
+    res = tmp_path / "results"
+    for name, sr in (("dev", 1.8), ("test", 0.9)):
+        (res / name).mkdir(parents=True)
+        (res / name / "summary.json").write_text(json.dumps({"rung_summaries": {
+            "L4": {"net_sharpe": sr, "gross_sharpe": sr + 0.5, "ann_net_return": 0.1, "ann_vol": 0.1,
+                   "max_drawdown": -0.1, "ann_turnover": 10.0, "total_cost_bps_ann": 500.0}}}), encoding="utf-8")
+        (res / name / "fig_pnl.png").write_bytes(b"png")
+    (res / "holdout").mkdir()
+    (res / "holdout" / "summary.json").write_text(json.dumps({"L4": {"pooled_net_sharpe": 0.4}}), encoding="utf-8")
+    table = report_stage(res, tmp_path / "figures")
+    assert (tmp_path / "figures" / "headline.csv").exists() and (tmp_path / "figures" / "fig_pnl.png").exists()
+    row = table.set_index("rung").loc["L4"]
+    assert row["dev_net_sharpe"] == 1.8 and row["test_net_sharpe"] == 0.9 and row["holdout_net_sharpe"] == 0.4

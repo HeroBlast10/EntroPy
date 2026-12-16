@@ -34,6 +34,9 @@ def _ctx(seed: int = 0) -> tuple[RunContext, pd.DataFrame]:
                                   "me": rng.uniform(1e3, 1e4, N), "size_grp": "large",
                                   **{f"raw_{c}": rng.normal(size=N) for c in STYLE_RAW}}))
     panel = pd.concat(rows, ignore_index=True)
+    extra = np.random.default_rng(seed + 100)  # separate stream: the main draws stay unchanged
+    panel["ret_exc_lead1m"] = extra.normal(0, 0.05, len(panel))
+    panel["target_demeaned"] = panel["ret_exc_lead1m"] - panel.groupby("eom")["ret_exc_lead1m"].transform("mean")
     panel.loc[panel["permno"] == 7, "size_grp"] = np.where(panel.loc[panel["permno"] == 7, "eom"] >= "2000-03-31",
                                                            "micro", "large")
     preds = panel[["eom", "permno"]].assign(score=rng.normal(size=len(panel)), ic=0.04)
