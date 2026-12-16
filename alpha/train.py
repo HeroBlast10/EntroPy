@@ -113,8 +113,9 @@ def walk_forward(panel: pd.DataFrame, *, rung: str, model: ModelCfg, target_col:
         assert best is not None
         loss, params, fitted = best
         valid_ic = float(rank_ic(fitted.predict(valid.X), valid.y, valid.eom).mean())
-        score = zscore_by_month(fitted.predict(test.X), test.eom)
-        pd.DataFrame({"eom": test.eom, "permno": test.permno, "score": score}).to_parquet(
+        raw = fitted.predict(test.X)
+        score = zscore_by_month(raw, test.eom)
+        pd.DataFrame({"eom": test.eom, "permno": test.permno, "score": score, "raw": raw}).to_parquet(
             out / f"{fold.year}.parquet", index=False)
         (out / f"{fold.year}.json").write_text(json.dumps(
             {"params": params, "valid_loss": loss, "valid_ic": valid_ic}), encoding="utf-8")
@@ -124,7 +125,7 @@ def walk_forward(panel: pd.DataFrame, *, rung: str, model: ModelCfg, target_col:
 
 
 def load_predictions(pred_dir_: Path, years: Iterable[int], gate: Gate) -> pd.DataFrame:
-    """Cached OOS scores for ``years`` with each fold's validation IC attached."""
+    """Cached OOS scores (and raw predictions when cached) for ``years`` with each fold's validation IC."""
     frames = []
     for year in years:
         gate.check_year(year)
@@ -132,4 +133,5 @@ def load_predictions(pred_dir_: Path, years: Iterable[int], gate: Gate) -> pd.Da
         meta = json.loads((Path(pred_dir_) / f"{year}.json").read_text(encoding="utf-8"))
         frames.append(frame.assign(ic=float(meta["valid_ic"])))
     out = pd.concat(frames, ignore_index=True)
-    return gate.clip_monthly(out)[["eom", "permno", "score", "ic"]].reset_index(drop=True)
+    cols = ["eom", "permno", "score", "ic"] + (["raw"] if "raw" in out else [])
+    return gate.clip_monthly(out)[cols].reset_index(drop=True)

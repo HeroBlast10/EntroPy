@@ -7,7 +7,7 @@ its drifted weight. Cost dollars use the constant ``nav_usd`` (constant-AUM acco
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -26,6 +26,21 @@ class EngineCfg:
     execution_lag: int = 1
     nav_usd: float = 1e8
     cost: CostCfg = field(default_factory=CostCfg)
+
+
+def signal_map(dates: pd.DatetimeIndex, eoms: Iterable[pd.Timestamp]) -> dict[pd.Timestamp, pd.Timestamp]:
+    """Each formation month-end mapped to its signal day: the last trading day on or before it."""
+    out = {}
+    for eom in sorted({pd.Timestamp(e) for e in eoms}):
+        pos = int(dates.searchsorted(eom, side="right")) - 1
+        if pos >= 0 and (eom - dates[pos]).days < 10:
+            out[eom] = dates[pos]
+    return out
+
+
+def signal_dates(market: Market, eoms: Iterable[pd.Timestamp]) -> list[pd.Timestamp]:
+    """Signal days (last trading day on or before each formation month-end)."""
+    return sorted(signal_map(market.dates, eoms).values())
 
 
 def _carry(w: np.ndarray, short: np.ndarray, borrow_row: np.ndarray, long_exp: float,

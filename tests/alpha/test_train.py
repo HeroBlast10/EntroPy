@@ -100,7 +100,7 @@ def test_load_predictions_attaches_ic(tmp_path: Path) -> None:
     d = walk_forward(synthetic_panel(), rung="L1", model=RIDGE, target_col="target_demeaned", years=[1995],
                      features=FEATS, out_root=tmp_path, gate=gate)
     preds = load_predictions(d, [1995], gate)
-    assert list(preds.columns) == ["eom", "permno", "score", "ic"] and preds["ic"].nunique() == 1
+    assert list(preds.columns) == ["eom", "permno", "score", "ic", "raw"] and preds["ic"].nunique() == 1
     assert preds.groupby("eom")["score"].mean().abs().max() < 1e-6
     with pytest.raises(LockError):
         load_predictions(d, [2016], gate)

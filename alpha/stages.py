@@ -108,7 +108,21 @@ def _market(settings: Settings) -> None:
              float(np.median(hs)) * 1e4, float(m.shortable[m.tradable].mean()))
 
 
-STAGES: dict[str, Callable[[Settings], None]] = {"pull": _pull, "panel": _panel, "market": _market}
+def _train(settings: Settings) -> None:
+    from alpha.runs import train_stage
+
+    train_stage(settings, make_gate(settings))
+
+
+def _reference(settings: Settings) -> None:
+    from alpha.runs import reference_stage
+
+    gate = make_gate(settings)
+    reference_stage(settings, gate, market_path(gate).name)
+
+
+STAGES: dict[str, Callable[[Settings], None]] = {"pull": _pull, "panel": _panel, "market": _market,
+                                                 "train": _train, "reference": _reference}
 
 
 def run_stage(settings: Settings) -> None:
