@@ -10,6 +10,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from alpha.data.store import DATA_ROOT
@@ -88,7 +89,26 @@ def _panel(settings: Settings) -> None:
              int(early.min()), float((panel["sector"] == -1).mean()))
 
 
-STAGES: dict[str, Callable[[Settings], None]] = {"pull": _pull, "panel": _panel}
+def market_path(gate: Gate) -> Path:
+    """Daily arrays built under the DEV gate and under the open gate live in separate files."""
+    return DATA_ROOT / "panel" / ("market_full.npz" if gate.is_open else "market_dev.npz")
+
+
+def _market(settings: Settings) -> None:
+    """Build the daily market arrays for the current gate."""
+    from alpha.market import build_market, save_market
+    from alpha.panel import load_monthly
+
+    gate = make_gate(settings)
+    m = build_market(DATA_ROOT, load_monthly(gate), gate, settings.portfolio.htb_fee, settings.costs)
+    save_market(m, market_path(gate))
+    hs = m.half_spread[m.tradable]
+    log.info("market: %d days (%s..%s) x %d permnos; median half-spread %.2f bp; shortable share %.3f",
+             len(m.dates), m.dates.min().date(), m.dates.max().date(), len(m.permnos),
+             float(np.median(hs)) * 1e4, float(m.shortable[m.tradable].mean()))
+
+
+STAGES: dict[str, Callable[[Settings], None]] = {"pull": _pull, "panel": _panel, "market": _market}
 
 
 def run_stage(settings: Settings) -> None:
