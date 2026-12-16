@@ -113,7 +113,7 @@ def test_vol_target_unreachable_returns_gamma_min(monkeypatch: Any) -> None:
 
     monkeypatch.setattr(opt, "solve", counting)
     p = _problem(pcfg=PortfolioCfg(max_weight=0.05, max_gross=0.5, vol_target_ann=0.2))
-    w, gamma, vol = opt.solve_vol_target(**p)
+    _, gamma, vol = opt.solve_vol_target(**p)
     assert vol < 0.2 and gamma == opt.GAMMA_MIN  # plan Task 14: if even gamma_min misses, return it
     assert len(calls) <= 3  # the gross cap binds, so it jumps straight to gamma_min
 
@@ -122,5 +122,5 @@ def test_vol_target_keeps_lowering_gamma_when_gross_binds() -> None:
     # Review I1: at the gross cap a lower gamma still concentrates the book and adds volatility.
     p = _problem(n=400, pcfg=PortfolioCfg(max_weight=0.015, max_gross=1.0))
     stuck = float(np.sqrt(252 * p["risk"].variance(solve(**p, gamma=74.0))))
-    w, gamma, vol = solve_vol_target(**p)
+    _, gamma, vol = solve_vol_target(**p)
     assert vol > stuck + 0.005 and (gamma == 1e-2 or abs(vol - 0.10) <= 0.005)
