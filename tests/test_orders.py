@@ -94,3 +94,35 @@ def test_nav_in_usd_from_non_usd_base_account():
               ("ExchangeRate", "1.00", "HKD"), ("NetLiquidation", "15000.00", "BASE")]
     assert nav_usd([v for v in values if v[2] != "BASE"]) == pytest.approx(15000.0)
     assert nav_usd([("NetLiquidation", "15000.00", "USD")]) == pytest.approx(15000.0)
+
+
+def test_missing_price_only_matters_for_symbols_with_orders():
+    d = decision(positions={"AAPL": 4, "HALT": 3, "SPY": -20}, targets={"AAPL": 4, "HALT": 3, "MSFT": 2, "SPY": -21},
+                 prices={"AAPL": 200.0, "MSFT": 400.0, "SPY": 500.0})
+    assert pretrade_checks(d, {"AAPL": 4, "HALT": 3, "SPY": -20}, _now("2027-01-11 09:00"), CFG) == []
+
+
+def test_overwriting_a_decision_with_a_different_plan_needs_force(tmp_path):
+    decision().write(tmp_path)
+    decision().write(tmp_path)  # identical plan: harmless
+    with pytest.raises(FileExistsError):
+        decision(nav=15_000.37).write(tmp_path)
+    assert Decision.load(decision(nav=15_000.37).write(tmp_path, force=True)).nav == 15_000.37
+
+
+def test_price_sanity_flags_order_symbols_off_by_more_than_one_percent():
+    from entropy.live.orders import price_sanity
+
+    d = decision()  # orders: AAPL, SPY, MSFT
+    assert price_sanity(d, {"AAPL": 201.0, "SPY": 500.0, "MSFT": 410.0}) == ["price_mismatch:MSFT"]
+    assert price_sanity(d, {"AAPL": 200.0, "SPY": 500.0}) == ["no_live_close:MSFT"]
+
+
+def test_rejected_orders_are_reported_by_symbol():
+    from types import SimpleNamespace as NS
+
+    from entropy.live.broker import rejected
+
+    trades = [NS(contract=NS(symbol="AAPL"), orderStatus=NS(status="PreSubmitted")),
+              NS(contract=NS(symbol="SPY"), orderStatus=NS(status="Inactive"))]
+    assert rejected(trades) == ["SPY"]

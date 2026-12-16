@@ -5,11 +5,14 @@ backtest; everything else here is I/O around it.
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
+import sqlite3
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
@@ -17,12 +20,12 @@ import pandas as pd
 
 from entropy.config import Config
 from entropy.costs import commission
-from entropy.data.calendar import ET, next_session
+from entropy.data.calendar import ET, next_session, xnys
 from entropy.data.panel import Panel
 from entropy.evaluation import max_drawdown, sharpe
-from entropy.live.broker import Broker, order_ref
+from entropy.live.broker import Broker, order_ref, rejected
 from entropy.live.ledger import Ledger
-from entropy.live.orders import HEDGE, Decision, pretrade_checks
+from entropy.live.orders import HEDGE, Decision, pretrade_checks, price_sanity
 from entropy.portfolio import build_targets, shrunk_betas
 from entropy.signals import compute_scores
 
@@ -31,15 +34,20 @@ DECISIONS = Path("live/decisions")
 RECONCILE = Path("live/reconcile")
 LEDGER = Path("data/live/ledger.sqlite")
 BARS = Path("data/live/bars")
+PREREG = Path("research/PREREGISTRATION.json")
+DRAWDOWN_PAUSE = -0.08                         # spec: pause new rebalances at -8% from peak
+MIN_CUSHION = 0.10                             # IBKR excess liquidity / net liquidation
+FINAL_BAR_BUFFER = pd.Timedelta(minutes=30)    # daily bars settle after the close
 
 
 def plan_decision(panel: Panel, positions: Mapping[str, int], nav: float, cfg: Config,
                   extra_prices: Mapping[str, float] | None = None) -> tuple[Decision, pd.Series]:
     """Decision for the panel's last date. ``extra_prices`` covers held names outside the panel
-    (e.g. removed from the index); a held name without any price is treated as halted and held."""
+    (e.g. removed from the index); a held name without any price is treated as halted and held.
+    Halted holdings carry their last close in ``prices`` so the exposure limits still see them."""
     i = len(panel.dates) - 1
     asof = panel.dates[i]
-    scores = compute_scores(panel, pd.DatetimeIndex([asof]), cfg.signals).iloc[0]
+    scores = compute_scores(panel, pd.DatetimeIndex([asof]), cfg.signals, cfg.strategy.min_history).iloc[0]
     prices = panel.close.iloc[i].astype(float)
     if extra_prices:
         prices = pd.concat([prices, pd.Series(extra_prices, dtype=float).drop(prices.index, errors="ignore")])
@@ -49,6 +57,9 @@ def plan_decision(panel: Panel, positions: Mapping[str, int], nav: float, cfg: C
                       spy, int(positions.get(HEDGE, 0)), nav, cfg.strategy)
     targets = {**{s: int(q) for s, q in t.long_shares.items()}, HEDGE: int(t.hedge_shares)}
     price_map = {s: float(prices[s]) for s in targets if s in prices.index and math.isfinite(prices[s])}
+    for s in held.index.difference(list(price_map)):
+        if s in panel.close.columns and panel.close[s].notna().any():
+            price_map[s] = float(panel.close[s].dropna().iloc[-1])  # stale: halted at t
     price_map[HEDGE] = spy
     decision = Decision.build(str(asof.date()), str(next_session(asof).date()), cfg.spec_hash(), nav,
                               positions, targets, price_map)
@@ -61,23 +72,68 @@ def is_week_end(day: pd.Timestamp) -> bool:
     return next_session(day).isocalendar()[:2] != pd.Timestamp(day).isocalendar()[:2]
 
 
+def bar_is_final(asof: pd.Timestamp, now_et: pd.Timestamp, buffer: pd.Timedelta = FINAL_BAR_BUFFER) -> bool:
+    """True once ``asof``'s daily bar is complete: its session closed at least ``buffer`` ago."""
+    close = xnys().session_close(pd.Timestamp(asof).normalize())
+    return pd.Timestamp(now_et) >= close + buffer
+
+
+def drawdown(nav: pd.Series, cash: pd.DataFrame) -> float:
+    """Current drawdown of the deposit-adjusted NAV index from its peak (0 when no history)."""
+    if len(nav) < 2:
+        return 0.0
+    index = (1 + live_returns(nav, cash)).cumprod()
+    return float(index.iloc[-1] / max(1.0, float(index.max())) - 1.0)
+
+
+def margin_problems(values: Sequence[tuple[str, str, str]]) -> list[str]:
+    """IBKR ``Cushion`` (excess liquidity / net liquidation) must be at least MIN_CUSHION."""
+    cushion = [float(v) for t, v, _ in values if t == "Cushion"]
+    if not cushion:
+        return ["no_margin_data"]
+    return ["low_margin_cushion"] if cushion[0] < MIN_CUSHION else []
+
+
+def spec_problems(spec_hash: str, prereg: Path = PREREG) -> list[str]:
+    """Live trading must run the preregistered spec."""
+    if not Path(prereg).exists():
+        return ["no_preregistration"]
+    frozen = json.loads(Path(prereg).read_text(encoding="utf-8")).get("spec_sha256")
+    return [] if frozen == spec_hash else ["spec_not_preregistered"]
+
+
 def _long_bars(bars: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     parts = [f.stack().rename(k) for k, f in bars.items()]
     return pd.concat(parts, axis=1).rename_axis(["date", "symbol"]).reset_index()
 
 
-def run_plan(cfg: Config, broker: Broker, universe: pd.DataFrame, years: int = 4,
-             out_dir: Path = DECISIONS, force: bool = False) -> Path:
-    """Fetch bars, build the live panel, write the decision file for the latest weekly signal date."""
+def run_plan(cfg: Config, broker: Broker, universe: pd.DataFrame, ledger: Ledger, years: int = 4,
+             out_dir: Path = DECISIONS, force: bool = False, now: pd.Timestamp | None = None) -> Path:
+    """Fetch bars, build the live panel, write the decision file for the latest weekly signal date.
+    Refuses (unless ``force``) when the spec is not preregistered, the last bar is not the week's
+    final close, or the live NAV is in a drawdown beyond DRAWDOWN_PAUSE; always refuses on a thin
+    margin cushion."""
     from entropy.data import ibkr_bars
     from entropy.live.panel import build_live_panel
 
+    now = now if now is not None else pd.Timestamp.now(ET)
+    blockers = spec_problems(cfg.spec_hash())
+    with closing(sqlite3.connect(ledger.path)) as con:
+        cash = pd.read_sql_query("SELECT * FROM cash", con, parse_dates=["date"])
+    dd = drawdown(ledger.nav(), cash)
+    if dd <= DRAWDOWN_PAUSE:
+        blockers.append(f"drawdown_pause:{dd:.1%}")
+    margin = margin_problems(broker.margin_values())
+    if margin or (blockers and not force):
+        raise RuntimeError(f"refusing to plan: {', '.join(margin + blockers)}")
     positions, nav = broker.positions(), broker.nav()
     members = list(universe["ticker"])
     symbols = sorted(set(members) | set(positions) | {HEDGE})
     bars = ibkr_bars.fetch(broker.ib, symbols, years=years)
     panel = build_live_panel(bars["adj"], bars["raw"], bars["volume"], members, market=HEDGE)
     asof = panel.dates[-1]
+    if not bar_is_final(asof, now) and not force:
+        raise RuntimeError(f"the {asof.date()} daily bar is still forming; rerun after the close")
     if not is_week_end(asof) and not force:
         raise RuntimeError(f"{asof.date()} is not the last session of its week; rerun after the week's "
                            "final close or pass --force")
@@ -87,7 +143,7 @@ def run_plan(cfg: Config, broker: Broker, universe: pd.DataFrame, years: int = 4
              if s not in panel.close.columns and s != HEDGE and s in bars["raw"] and bars["raw"][s].notna().any()}
     decision, scores = plan_decision(panel, positions, nav, cfg, extra_prices=extra)
     scores.rename("score").to_frame().to_parquet(BARS / f"{asof.date()}_scores.parquet")
-    path = decision.write(out_dir)
+    path = decision.write(out_dir, force=force)
     log.info("universe as of %s: %d members; scored %d", universe.attrs.get("as_of"), len(members),
              int(scores.notna().sum()))
     for o in decision.orders:
@@ -104,14 +160,20 @@ def committed(path: Path) -> bool:
 
 
 def run_submit(cfg: Config, broker: Broker, decision_path: Path, ledger: Ledger, dry_run: bool = False,
-               require_commit: bool = True) -> list[str]:
-    """Pre-trade checks, then MOC orders tagged with the decision hash. Returns the problems found."""
+               require_commit: bool = True, now: pd.Timestamp | None = None,
+               prereg: Path = PREREG) -> list[str]:
+    """Pre-trade checks, then MOC orders tagged with the decision hash. Returns the problems found;
+    at most one submission per execution day, whichever decision file it comes from."""
     decision = Decision.load(decision_path)
     ref = order_ref(decision.decision_hash)
-    problems = pretrade_checks(decision, broker.positions(), pd.Timestamp.now(ET), cfg)
+    now = now if now is not None else pd.Timestamp.now(ET)
+    problems = pretrade_checks(decision, broker.positions(), now, cfg)
+    problems += spec_problems(decision.spec_hash, prereg)
+    problems += margin_problems(broker.margin_values())
+    problems += price_sanity(decision, broker.closes(sorted({o.symbol for o in decision.orders})))
     if require_commit and not committed(decision_path):
         problems.append("decision_not_committed")
-    if ledger.submitted(decision.decision_hash) or broker.already_submitted(ref):
+    if ledger.submitted_on(decision.execution_date) or broker.entropy_refs_today():
         problems.append("already_submitted")
     if problems:
         log.error("refusing to submit %s: %s", decision_path, ", ".join(problems))
@@ -121,10 +183,16 @@ def run_submit(cfg: Config, broker: Broker, decision_path: Path, ledger: Ledger,
         for o in orders:
             log.info("[dry-run] MOC %s %d %s", o.action, o.qty, o.symbol)
         return []
-    broker.place_moc(orders, ref)
-    ledger.record_submission(decision.decision_hash, ref, decision.asof, decision.execution_date, len(orders),
-                             pd.Timestamp.now(ET).isoformat())
-    return []
+    trades: list = []
+    try:
+        trades = broker.place_moc(orders, ref)
+    finally:  # recorded even if placement failed part-way, so a rerun cannot double up
+        ledger.record_submission(decision.decision_hash, ref, decision.asof, decision.execution_date,
+                                 len(trades), pd.Timestamp.now(ET).isoformat())
+    bad = rejected(trades)
+    if bad:
+        log.error("IBKR rejected or cancelled: %s", ", ".join(bad))
+    return [f"rejected:{s}" for s in bad]
 
 
 def run_reconcile(cfg: Config, xml: str, ledger: Ledger, decisions: Path = DECISIONS,
@@ -167,9 +235,6 @@ def live_returns(nav: pd.Series, cash: pd.DataFrame) -> pd.Series:
 
 def run_report(ledger: Ledger, reconcile_dir: Path = RECONCILE, out: Path = Path("docs/LIVE_LOG.md")) -> str:
     """Regenerate the live log from the ledger and the committed reconcile files."""
-    import sqlite3
-    from contextlib import closing
-
     nav = ledger.nav()
     with closing(sqlite3.connect(ledger.path)) as con:
         cash = pd.read_sql_query("SELECT * FROM cash", con, parse_dates=["date"])
@@ -221,7 +286,7 @@ def run_consistency(cfg: Config, broker: Broker, crsp_dir: Path, years: int = 6,
     mapping = {p: s for p, s in symbol_map(names, end).items() if p in in_window.index and in_window[p]}
     bars = ibkr_bars.fetch(broker.ib, sorted(set(mapping.values()) | {HEDGE}), years=years)
     live = build_live_panel(bars["adj"], bars["raw"], bars["volume"], list(mapping.values()), market=HEDGE)
-    table = compare_sources(research, live, mapping, dates, cfg.signals)
+    table = compare_sources(research, live, mapping, dates, cfg.signals, min_history=cfg.strategy.min_history)
     out.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(out, float_format="%.4f")
     ok = consistency_passes(table)

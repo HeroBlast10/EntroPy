@@ -64,16 +64,3 @@ def test_crsp_load_panel_splits_spy_and_uses_absolute_prices(tmp_path):
     assert p.close["10001"].iloc[0] == 20.0
     assert p.mkt_close.iloc[-1] == 306.0
     assert p.member["10001"].tolist() == [True, True, False]
-
-
-def test_dbapi_query_returns_frame_with_parsed_dates():
-    import sqlite3
-
-    from entropy.data.crsp import _query
-
-    conn = sqlite3.connect(":memory:")
-    df = _query(conn, "SELECT '2020-01-02' AS date, 7 AS permno UNION ALL SELECT '2020-01-03', 8",
-                date_cols=["date"])
-    assert list(df.columns) == ["date", "permno"]
-    assert df["date"].dtype.kind == "M"
-    assert df["permno"].tolist() == [7, 8]

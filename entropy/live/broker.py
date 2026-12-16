@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterable, Sequence
 from typing import Any, Self
 
@@ -9,6 +10,7 @@ from entropy.live.orders import Order
 
 log = logging.getLogger(__name__)
 PAPER_PORTS = frozenset({4002, 7497})  # IB Gateway / TWS paper defaults
+REJECTED = frozenset({"Cancelled", "ApiCancelled", "Inactive"})
 
 
 def assert_paper(accounts: Sequence[str], port: int, allow_live: bool) -> None:
@@ -22,6 +24,11 @@ def assert_paper(accounts: Sequence[str], port: int, allow_live: bool) -> None:
 def order_ref(decision_hash: str) -> str:
     """Order reference tying every order and fill to its committed decision file."""
     return "entropy-" + decision_hash[:12]
+
+
+def rejected(trades: Iterable[Any]) -> list[str]:
+    """Symbols whose orders IBKR cancelled or left inactive (e.g. no borrow, margin)."""
+    return [t.contract.symbol for t in trades if t.orderStatus.status in REJECTED]
 
 
 def nav_usd(values: Iterable[tuple[str, str, str]]) -> float:
@@ -79,11 +86,28 @@ class Broker:
     def nav(self) -> float:
         return nav_usd((v.tag, v.value, v.currency) for v in self.ib.accountValues())
 
-    def already_submitted(self, ref: str) -> bool:
-        """True when any open order or today's execution carries ``ref`` (idempotent submit)."""
-        open_refs = {t.order.orderRef for t in self.ib.reqAllOpenOrders()}
-        fill_refs = {f.execution.orderRef for f in self.ib.reqExecutions()}
-        return ref in open_refs | fill_refs
+    def margin_values(self) -> list[tuple[str, str, str]]:
+        return [(v.tag, v.value, v.currency) for v in self.ib.accountValues()]
+
+    def entropy_refs_today(self) -> set[str]:
+        """Order refs of any EntroPy order open now or executed today: any hit means this
+        session already has a submission, whichever decision it came from."""
+        refs = {t.order.orderRef for t in self.ib.reqAllOpenOrders()}
+        refs |= {f.execution.orderRef for f in self.ib.reqExecutions()}
+        return {r for r in refs if r and r.startswith("entropy-")}
+
+    def closes(self, symbols: Sequence[str]) -> dict[str, float]:
+        """IBKR's previous close per symbol (delayed data is used when not subscribed)."""
+        from entropy.data.ibkr_bars import qualify
+
+        self.ib.reqMarketDataType(4)
+        contracts = list(qualify(self.ib, symbols).values())
+        out = {}
+        for ticker in self.ib.reqTickers(*contracts):
+            close = float(ticker.close) if ticker.close is not None else float("nan")
+            if math.isfinite(close) and close > 0:
+                out[ticker.contract.symbol] = close
+        return out
 
     def place_moc(self, orders: Sequence[Order], ref: str) -> list[Any]:
         from ib_async import Order as IbOrder
@@ -99,5 +123,5 @@ class Broker:
             ib_order = IbOrder(action=o.action, totalQuantity=o.qty, orderType="MOC", tif="DAY", orderRef=ref)
             trades.append(self.ib.placeOrder(contracts[o.symbol], ib_order))
             log.info("placed MOC %s %d %s ref=%s", o.action, o.qty, o.symbol, ref)
-        self.ib.sleep(2)
+        self.ib.sleep(3)  # let IBKR acknowledge or reject before statuses are read
         return trades

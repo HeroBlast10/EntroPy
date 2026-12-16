@@ -78,7 +78,7 @@ def run_all(cfg: Config, panel: Panel, factors: pd.DataFrame, out_dir: Path,
     out_dir.mkdir(parents=True, exist_ok=True)
     window = panel.dates[(panel.dates >= pd.Timestamp(rs.start)) & (panel.dates <= pd.Timestamp(rs.end))]
     weekly = signal_dates(window, "weekly")
-    scores = compute_scores(panel, weekly, cfg.signals)
+    scores = compute_scores(panel, weekly, cfg.signals, min_history=cfg.strategy.min_history)
 
     def run(c: Config, nav0: float) -> BacktestResult:
         dates = signal_dates(window, c.strategy.cadence)

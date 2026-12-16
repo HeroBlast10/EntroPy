@@ -37,7 +37,7 @@ def consistency_passes(table: pd.DataFrame, min_spearman: float = 0.95, min_over
 
 
 def compare_sources(research: Panel, live: Panel, symbol_of: Mapping[Any, str], dates: pd.DatetimeIndex,
-                    spec: SignalSpec, k: int = 15) -> pd.DataFrame:
+                    spec: SignalSpec, k: int = 15, min_history: int = 0) -> pd.DataFrame:
     """Composite scores from both data sources on ``dates`` over the same names and the same
     (research) membership, so only the price data differs."""
     pairs = {a: s for a, s in symbol_of.items() if a in research.ret.columns and s in live.ret.columns}
@@ -48,6 +48,6 @@ def compare_sources(research: Panel, live: Panel, symbol_of: Mapping[Any, str], 
     lsub = Panel(**{f: (getattr(live, f)[syms] if isinstance(getattr(live, f), pd.DataFrame)
                         else getattr(live, f)) for f in Panel.__dataclass_fields__ if f != "member"},
                  member=member)
-    a = compute_scores(sub, dates, spec).rename(columns=pairs)
-    b = compute_scores(lsub, dates, spec)
+    a = compute_scores(sub, dates, spec, min_history).rename(columns=pairs)
+    b = compute_scores(lsub, dates, spec, min_history)
     return consistency(a, b, k)

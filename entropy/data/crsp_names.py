@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from entropy.data.crsp import DEFAULT_DIR, _query
+from entropy.data.crsp import DEFAULT_DIR
+from entropy.data.wrds_pull import _query
 
 
 def ibkr_symbol(ticker: str, tradingsymbol: str | None, shareclass: str | None) -> str:

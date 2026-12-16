@@ -96,8 +96,13 @@ def _positions(panel: Panel, dates: pd.DatetimeIndex) -> np.ndarray:
     return pos
 
 
-def compute_scores(panel: Panel, dates: pd.DatetimeIndex, spec: SignalSpec) -> pd.DataFrame:
-    """Composite score (mean percentile rank of S1-S3) per date; NaN when ineligible."""
+def compute_scores(panel: Panel, dates: pd.DatetimeIndex, spec: SignalSpec,
+                   min_history: int = 0) -> pd.DataFrame:
+    """Composite score (mean percentile rank of S1-S3) per date; NaN when ineligible.
+    Eligible: index member at t, a close at t, all three signals, and at least
+    ``min_history`` sessions from the name's first return through t."""
+    valid = panel.ret.notna().to_numpy()
+    first = np.where(valid.any(axis=0), valid.argmax(axis=0), np.iinfo(np.int64).max)
     rows = []
     for i in _positions(panel, dates):
         raw = pd.DataFrame({
@@ -107,7 +112,8 @@ def compute_scores(panel: Panel, dates: pd.DatetimeIndex, spec: SignalSpec) -> p
         })
         eligible = (panel.member.iloc[i].to_numpy(dtype=bool)
                     & np.isfinite(panel.close.iloc[i].to_numpy(dtype=float))
-                    & raw.notna().all(axis=1).to_numpy())
+                    & raw.notna().all(axis=1).to_numpy()
+                    & (i - first + 1 >= min_history))
         ranks = raw[eligible].rank(pct=True)
         rows.append(ranks.mean(axis=1).reindex(raw.index))
     return pd.DataFrame(rows, index=pd.DatetimeIndex(dates), columns=panel.ret.columns)

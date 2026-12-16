@@ -76,7 +76,8 @@ class Ledger:
                              "submitted_at": submitted_at}])
         self._insert("submissions", row)
 
-    def submitted(self, decision_hash: str) -> bool:
+    def submitted_on(self, execution_date: str) -> bool:
+        """True when any decision was already submitted for ``execution_date``."""
         with self._conn() as con:
-            hit = con.execute("SELECT 1 FROM submissions WHERE decision_hash = ?", (decision_hash,)).fetchone()
+            hit = con.execute("SELECT 1 FROM submissions WHERE execution_date = ?", (execution_date,)).fetchone()
         return hit is not None

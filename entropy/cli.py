@@ -19,11 +19,11 @@ PREREG = Path("research/PREREGISTRATION.json")
 
 
 def cmd_pull_crsp(a: argparse.Namespace) -> int:
-    from entropy.data import crsp
+    from entropy.data import wrds_pull
     from entropy.data.crsp_names import pull_names
 
     if not a.names_only:
-        manifest = crsp.pull(Path(a.data), a.start, a.end, username=a.username)
+        manifest = wrds_pull.pull(Path(a.data), a.start, a.end, username=a.username)
         log.info("pulled %s", json.dumps(manifest["rows"]))
     log.info("ticker spells: %d rows", len(pull_names(Path(a.data), username=a.username)))
     return 0
@@ -61,11 +61,12 @@ def _broker(a: argparse.Namespace) -> Broker:
 
 def cmd_plan(a: argparse.Namespace) -> int:
     from entropy.data.universe import fetch_ivv, parse_ivv_csv
+    from entropy.live.ledger import Ledger
     from entropy.live.pipeline import run_plan
 
     universe = parse_ivv_csv(Path(a.universe).read_text(encoding="utf-8")) if a.universe else fetch_ivv()
     with _broker(a) as broker:
-        run_plan(load_config(a.config), broker, universe, years=a.years, force=a.force)
+        run_plan(load_config(a.config), broker, universe, Ledger(Path(a.ledger)), years=a.years, force=a.force)
     return 0
 
 
@@ -136,7 +137,10 @@ def build_parser() -> argparse.ArgumentParser:
     _broker_args(s)
     s.add_argument("--universe", help="IVV holdings CSV (default: download today's)")
     s.add_argument("--years", type=int, default=4)
-    s.add_argument("--force", action="store_true", help="plan even if today is not the week's last session")
+    s.add_argument("--ledger", default="data/live/ledger.sqlite")
+    s.add_argument("--force", action="store_true",
+                   help="override: week-end and final-bar timing, drawdown pause, unregistered spec, "
+                        "replacing an existing decision file")
     s.set_defaults(fn=cmd_plan)
     s = sub.add_parser("submit", help="pre-open: checks, then MOC orders for a committed decision")
     _broker_args(s)

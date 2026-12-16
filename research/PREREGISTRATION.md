@@ -37,9 +37,10 @@ Signals at signal date t (row i), using rows ≤ i only:
   rows [i−251, i]. A total-return index is used because IBKR's adjusted series is
   dividend-adjusted.
 - **S3 low volatility**: −standard deviation of daily returns over rows [i−251, i].
-- Each window needs ≥ 90% valid returns; this also enforces about 777 sessions of history.
+- Each window needs ≥ 90% valid returns, and a name needs ≥ 777 sessions from its first
+  return through t (`min_history`; corrected wording, see deviation 3).
 - **Composite**: mean of the three cross-sectional percentile ranks among names that are
-  S&P 500 members at t, have a close at t and have all three signals.
+  S&P 500 members at t, have a close at t, have all three signals and meet `min_history`.
 
 Portfolio:
 - Weekly. The signal is the last trading day of each calendar week. Trades execute at

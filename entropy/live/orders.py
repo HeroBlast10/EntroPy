@@ -68,10 +68,17 @@ class Decision:
     def orders(self) -> list[Order]:
         return diff_orders(self.positions, self.targets)
 
-    def write(self, directory: Path) -> Path:
+    def write(self, directory: Path, force: bool = False) -> Path:
+        """Write ``<asof>.json``. Replacing an existing file that holds a different plan needs
+        ``force``: a second plan for the same week is how duplicate orders happen."""
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{self.asof}.json"
+        if path.exists() and not force:
+            existing = json.loads(path.read_text(encoding="utf-8")).get("decision_hash")
+            if existing != self.decision_hash:
+                raise FileExistsError(f"{path} already holds decision {str(existing)[:12]}; "
+                                      "pass --force to replace it")
         body = {**self._payload(self.asof, self.execution_date, self.spec_hash, self.nav, self.positions,
                                 self.targets, self.prices),
                 "decision_hash": self.decision_hash,
@@ -105,9 +112,8 @@ def pretrade_checks(decision: Decision, live_positions: Mapping[str, int], now_e
     if now >= moc_cutoff(execution):
         problems.append("past_moc_cutoff")
     nav = decision.nav
-    missing = [s for s, q in decision.targets.items() if q != 0 and s not in decision.prices]
-    missing += [o.symbol for o in decision.orders if o.symbol not in decision.prices and o.symbol not in missing]
-    problems += [f"missing_price:{s}" for s in sorted(set(missing))]
+    # held names without an order (e.g. halted) may lack a price; symbols with orders may not
+    problems += [f"missing_price:{s}" for s in sorted({o.symbol for o in decision.orders} - set(decision.prices))]
     price = decision.prices
     for o in decision.orders:  # the hedge is bounded by the gross limit, not the per-order limit
         if o.symbol != HEDGE and o.symbol in price and o.qty * price[o.symbol] > spec.max_order * nav:
@@ -118,4 +124,16 @@ def pretrade_checks(decision: Decision, live_positions: Mapping[str, int], now_e
     gross = sum(abs(q) * price[s] for s, q in decision.targets.items() if s in price)
     if gross > spec.max_gross * nav:
         problems.append("gross_exceeds_limit")
+    return problems
+
+
+def price_sanity(decision: Decision, live_closes: Mapping[str, float], tolerance: float = 0.01) -> list[str]:
+    """Every order symbol's decision price must match IBKR's last close within ``tolerance``."""
+    problems: list[str] = []
+    for symbol in dict.fromkeys(o.symbol for o in decision.orders):
+        live = live_closes.get(symbol)
+        if live is None or not live > 0:
+            problems.append(f"no_live_close:{symbol}")
+        elif symbol in decision.prices and abs(decision.prices[symbol] / live - 1.0) > tolerance:
+            problems.append(f"price_mismatch:{symbol}")
     return problems

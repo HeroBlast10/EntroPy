@@ -93,3 +93,13 @@ def test_composite_requires_history():
     p = make_panel()
     t = p.ret.index[600]  # fewer than 777 sessions available
     assert compute_scores(p, pd.DatetimeIndex([t]), SPEC).loc[t].isna().all()
+
+
+def test_universe_needs_min_history_sessions_of_returns():
+    p = make_panel(n_rows=820, n_assets=6, seed=2)
+    p.ret.iloc[:120, 0] = np.nan   # 700 sessions of history at row 819
+    p.ret.iloc[:40, 1] = np.nan    # 780 sessions
+    t = p.dates[819]
+    s = compute_scores(p, pd.DatetimeIndex([t]), SPEC, min_history=777).loc[t]
+    assert np.isnan(s.iloc[0]) and np.isfinite(s.iloc[1])
+    assert np.isfinite(compute_scores(p, pd.DatetimeIndex([t]), SPEC).loc[t].iloc[0])
