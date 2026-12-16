@@ -123,13 +123,14 @@ def save_market(m: Market, path: Path) -> None:
     """Uncompressed ``.npz`` with the index arrays."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(path, dates=m.dates.asi8, permnos=m.permnos, **{k: getattr(m, k) for k in ARRAYS})
+    dates = m.dates.to_numpy().astype("datetime64[ns]")  # explicit unit: pandas 3 may hold microseconds
+    np.savez(path, dates=dates, permnos=m.permnos, **{k: getattr(m, k) for k in ARRAYS})
 
 
 def load_market(path: Path, gate: Gate) -> Market:
     """Load and drop days after the DEV window unless the gate is open."""
     with np.load(Path(path)) as z:
-        dates = pd.DatetimeIndex(pd.to_datetime(z["dates"]))
+        dates = pd.DatetimeIndex(z["dates"].astype("datetime64[ns]"))
         keep = np.ones(len(dates), dtype=bool) if gate.is_open else np.asarray(dates <= gate.last_day)
         arrays = {k: z[k][keep] for k in ARRAYS}
         return Market(dates=dates[keep], permnos=z["permnos"], **arrays)

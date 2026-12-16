@@ -71,6 +71,7 @@ def test_market_respects_dev_gate(tmp_path: Path) -> None:
     save_market(m, path)
     loaded = load_market(path, Gate.dev(SplitCfg()))
     assert loaded.ret.shape == m.ret.shape and np.allclose(np.nan_to_num(loaded.ret), np.nan_to_num(m.ret))
+    assert loaded.dates.equals(m.dates) and np.array_equal(loaded.permnos, m.permnos)
 
 
 def test_terminal_flag_marks_delisting_day(tmp_path: Path) -> None:
