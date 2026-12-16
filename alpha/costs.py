@@ -67,3 +67,14 @@ def trade_costs(dw: np.ndarray, half_spreads: np.ndarray, adv: np.ndarray, sigma
         "spread": mult * float(np.dot(np.asarray(half_spreads, dtype="float64"), abs_dw)),
         "impact": mult * float(impact(abs_dw, nav, adv, sigma, cfg.impact_eta).sum()),
     }
+
+
+def nasdaq_volume_divisor(dates: pd.DatetimeIndex) -> np.ndarray:
+    """Gao and Ritter (2010) divisors for CRSP NASDAQ share volume, which double counts dealer trades.
+
+    2.0 before February 2001, 1.8 for the rest of 2001, 1.6 for 2002-2003, 1.0 from 2004.
+    """
+    d = pd.DatetimeIndex(dates)
+    return np.select([d < pd.Timestamp("2001-02-01"), d < pd.Timestamp("2002-01-01"), d < pd.Timestamp("2004-01-01")],
+                     [2.0, 1.8, 1.6], default=1.0)
+

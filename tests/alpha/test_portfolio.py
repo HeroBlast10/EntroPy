@@ -26,7 +26,8 @@ def _ctx(seed: int = 0) -> tuple[RunContext, pd.DataFrame]:
     full = np.ones(ret.shape, bool)
     market = Market(dates=dates, permnos=permnos, ret=ret, adv_usd=np.full(ret.shape, 2e7, "float32"),
                     sigma=np.full(ret.shape, 0.015, "float32"), half_spread=np.full(ret.shape, 5e-4, "float32"),
-                    borrow=np.full(ret.shape, 0.003, "float32"), tradable=full, terminal=~full, shortable=full)
+                    borrow=np.full(ret.shape, 0.003, "float32"), tradable=full, terminal=~full, shortable=full,
+                    half_spread_uncapped=np.full(ret.shape, 5e-4, "float32"))
     eoms = pd.date_range("1999-11-30", "2000-12-31", freq="ME")
     rows = []
     for e in eoms:

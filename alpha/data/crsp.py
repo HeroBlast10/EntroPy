@@ -88,3 +88,19 @@ def pull_gics_hist(session: Any, root: Path) -> Path:
     path = root / "raw" / "gics_hist.parquet"
     update_manifest(root, "gics_hist", {**write_parquet_atomic(frame, path), "source": "comp.co_hgic"})
     return path
+
+
+def exchange_query() -> str:
+    """Primary-exchange history of the listed PERMNOs (CIZ security info), the single query parameter."""
+    return ("SELECT permno, secinfostartdt AS start, secinfoenddt AS end, primaryexch "
+            "FROM crsp.stksecurityinfohist WHERE permno = ANY(%s)")
+
+
+def pull_exchange_hist(session: Any, root: Path, permnos: Sequence[int]) -> Path:
+    """Exchange history for the NASDAQ volume adjustment (``raw/crsp_exch.parquet``)."""
+    root = Path(root)
+    frame = session.query(exchange_query(), ([int(p) for p in permnos],), date_cols=["start", "end"])
+    path = root / "raw" / "crsp_exch.parquet"
+    update_manifest(root, "crsp_exch", {**write_parquet_atomic(frame, path), "source": "crsp.stksecurityinfohist"})
+    return path
+

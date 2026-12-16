@@ -57,3 +57,13 @@ def test_trade_costs_sec_fee_only_on_sells() -> None:
     doubled = trade_costs(dw, np.array([5e-4, 5e-4]), np.array([1e8, 1e8]), np.array([0.02, 0.02]), 1e8,
                           CostCfg(multiplier=2.0))
     assert np.isclose(doubled["impact"], 2 * out["impact"])
+
+def test_nasdaq_volume_divisor_schedule() -> None:
+    # Review I7: Gao and Ritter (2010) divisors for CRSP NASDAQ volume (dealer trades double counted).
+    import pandas as pd
+
+    from alpha.costs import nasdaq_volume_divisor
+
+    d = pd.to_datetime(["2000-06-30", "2001-01-31", "2001-02-01", "2001-12-31", "2002-01-02", "2003-12-31",
+                        "2004-01-02"])
+    assert list(nasdaq_volume_divisor(d)) == [2.0, 2.0, 1.8, 1.8, 1.6, 1.6, 1.0]

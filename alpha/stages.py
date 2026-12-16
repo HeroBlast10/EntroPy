@@ -68,6 +68,8 @@ def _pull(settings: Settings) -> None:
             pd.read_parquet(DATA_ROOT / "raw" / "jkp_us.parquet", columns=["permno", "eom"]))),
         "ff": lambda s: crsp.pull_ff(s, DATA_ROOT),
         "gics": lambda s: crsp.pull_gics_hist(s, DATA_ROOT),
+        "exch": lambda s: crsp.pull_exchange_hist(s, DATA_ROOT, sorted(
+            pd.read_parquet(DATA_ROOT / "raw" / "crsp_daily.parquet", columns=["permno"])["permno"].unique())),
         "alt": _pull_alt,
         "jkp_intl": lambda s: _pull_intl(s, settings),
     }

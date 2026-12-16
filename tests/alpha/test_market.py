@@ -26,6 +26,9 @@ def _write_raw(root: Path, extra_2016: bool = False) -> pd.DataFrame:
     crsp = pd.DataFrame(rows)
     (root / "raw").mkdir(parents=True)
     crsp.to_parquet(root / "raw" / "crsp_daily.parquet")
+    pd.DataFrame({"permno": [1, 2], "start": pd.to_datetime(["1990-01-01", "1990-01-01"]),
+                  "end": pd.to_datetime(["2099-12-31", "2099-12-31"]), "primaryexch": ["Q", "N"]}).to_parquet(
+        root / "raw" / "crsp_exch.parquet")
     pd.DataFrame({"permno": [1], "month": pd.to_datetime(["2000-01-01"]), "eff_half_spread": [0.0007],
                   "quoted_half_spread": [0.0009]}).to_parquet(root / "raw" / "taq_monthly.parquet")
     pd.DataFrame({"cusip8": ["00000002"], "month": pd.to_datetime(["2000-01-01"]),
@@ -82,3 +85,43 @@ def test_terminal_flag_marks_delisting_day(tmp_path: Path) -> None:
     m = build_market(tmp_path, monthly, Gate.dev(SplitCfg()), 0.05, CostCfg())
     j2 = list(m.permnos).index(2)
     assert m.terminal[-1, j2] and m.terminal.sum() == 1
+
+def test_nasdaq_adv_uses_adjusted_volume(tmp_path: Path) -> None:
+    # Review I7: permno 1 is on NASDAQ, so its 2000 dollar volume is divided by 2.0.
+    monthly = _write_raw(tmp_path)
+    m = build_market(tmp_path, monthly, Gate.dev(SplitCfg()), 0.05, CostCfg())
+    t = int(np.where(m.dates == pd.Timestamp("2000-02-15"))[0][0])
+    j1, j2 = list(m.permnos).index(1), list(m.permnos).index(2)
+    assert np.isclose(m.adv_usd[t, j1], 5e5) and np.isclose(m.adv_usd[t, j2], 1e6)
+
+
+def test_market_keeps_the_uncapped_spread(tmp_path: Path) -> None:
+    # Review I7: a spread-cap stress needs the spreads the protocol cap cut off.
+    monthly = _write_raw(tmp_path)
+    m = build_market(tmp_path, monthly, Gate.dev(SplitCfg()), 0.05, CostCfg(spread_cap_bps=5.0))
+    j2 = list(m.permnos).index(2)
+    feb = m.dates >= pd.Timestamp("2000-02-01")
+    assert np.allclose(m.half_spread[feb, j2], 5e-4) and (m.half_spread_uncapped[feb, j2] > 9e-4).all()
+    assert (m.half_spread_uncapped >= m.half_spread - 1e-9).all()
+    save_market(m, tmp_path / "m.npz")
+    back = load_market(tmp_path / "m.npz", Gate.dev(SplitCfg()))
+    assert np.array_equal(back.half_spread_uncapped, m.half_spread_uncapped)
+
+
+def test_htb_proxy_blocks_new_small_cap_shorts_before_markit() -> None:
+    # Review I7: before Markit (2002-05) the bottom size quintile is treated as hard to borrow.
+    from alpha.market import Market, htb_proxy
+
+    dates = pd.bdate_range("2000-01-03", "2000-03-31").append(pd.bdate_range("2002-05-01", "2002-05-10"))
+    n = 10
+    full = np.ones((len(dates), n), bool)
+    m = Market(dates=dates, permnos=np.arange(1, n + 1, dtype="int64"), ret=np.zeros(full.shape),
+               adv_usd=np.full(full.shape, 1e8, "float32"), sigma=np.full(full.shape, 0.02, "float32"),
+               half_spread=np.full(full.shape, 5e-4, "float32"), borrow=np.full(full.shape, 0.0025, "float32"),
+               tradable=full, terminal=~full, shortable=full)
+    panel = pd.DataFrame({"eom": np.repeat(pd.to_datetime(["2000-01-31", "2002-04-30"]), n),
+                          "permno": np.tile(np.arange(1, n + 1), 2), "me": np.tile(np.arange(1.0, n + 1), 2)})
+    h = htb_proxy(m, panel, until="2002-05-01", quantile=0.2, fee=0.05)
+    feb = (dates > pd.Timestamp("2000-01-31")) & (dates < pd.Timestamp("2002-05-01"))
+    assert not h.shortable[feb][:, :2].any() and np.allclose(h.borrow[feb][:, :2], 0.05)
+    assert h.shortable[feb][:, 2:].all() and h.shortable[~feb].all() and np.allclose(h.borrow[~feb], 0.0025)

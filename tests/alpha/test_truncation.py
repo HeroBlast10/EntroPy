@@ -45,6 +45,10 @@ def _raw(seed: int = 0) -> tuple[pd.DataFrame, pd.DataFrame]:
 def _dev_net_returns(root: Path, panel: pd.DataFrame, crsp: pd.DataFrame) -> pd.DataFrame:
     (root / "raw").mkdir(parents=True)
     crsp.to_parquet(root / "raw" / "crsp_daily.parquet")
+    permnos = sorted(crsp["permno"].unique())
+    pd.DataFrame({"permno": permnos, "start": pd.Timestamp("1990-01-01"), "end": pd.Timestamp("2099-12-31"),
+                  "primaryexch": ["Q" if i % 2 else "N" for i in range(len(permnos))]}).to_parquet(
+        root / "raw" / "crsp_exch.parquet")
     gate = Gate.dev(SplitCfg())
     monthly = gate.clip_monthly(panel)
     save_market(build_market(root, monthly, gate, 0.05, CostCfg()), root / "market.npz")

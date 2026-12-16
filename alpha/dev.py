@@ -14,6 +14,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 import pandas as pd
 
 from alpha.data.store import DATA_ROOT
@@ -23,6 +24,7 @@ from alpha.evaluation.metrics import summarize
 from alpha.evaluation.report import fig_capacity, fig_ladder, fig_pnl, fig_themes, write_tables
 from alpha.explog import LOG_PATH, latest_trials, read_log
 from alpha.freeze import SELECT_NAV, TRIAL_GRID, select_frozen
+from alpha.market import htb_proxy
 from alpha.portfolio import RUNS_ROOT, RunContext, RunResult, run_strategy
 from alpha.protocol import Gate
 from alpha.runs import model_cfg, rung_pred_dir
@@ -33,6 +35,8 @@ log = logging.getLogger(__name__)
 RUNG_MODEL = {"L0": "ew", "L1": "ridge", "L2": "lgbm", "L3": "mlp"}
 SUB_PERIODS = ((1995, 2002), (2003, 2009), (2010, 2015))
 ORDER = ("L0", "L1", "L2", "L3", "L4", "L5")
+STRESS_SPREAD_CAP = 0.015  # 150 bp half-spread cap in the spread stress (protocol cap: 50 bp)
+HTB_UNTIL = "2002-05-01"  # first month of Markit borrow data
 
 
 @dataclass(frozen=True)
@@ -190,13 +194,13 @@ def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPa
         raise RuntimeError("no DEV trials in the log; run stage=trials first")
 
     def again(rung: str, kind: Literal["trial", "diagnostic"], note: str, s: Settings | None = None,
-              nav: float = SELECT_NAV, lag: int = 1) -> RunResult:
+              nav: float = SELECT_NAV, lag: int = 1, c: RunContext | None = None) -> RunResult:
         sel = selected[rung]
         base = s or trial_settings(settings, {**sel, "rung": rung})
         lo, hi = sel["config"]["window"]
         hi = extend_to or hi
         return run_strategy(pred_dir_for(base), base, gate, nav=nav, window=(int(lo), int(hi)), kind=kind, note=note,
-                            ctx=ctx, lag=lag, log_path=paths.log_path, runs_root=paths.runs_root, reuse=True)
+                            ctx=c or ctx, lag=lag, log_path=paths.log_path, runs_root=paths.runs_root, reuse=True)
 
     def view(r: RunResult) -> RunResult:
         if report_window is None:
@@ -219,6 +223,15 @@ def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPa
         hs, universe=dataclasses.replace(hs.universe, size_groups=("large", "mega")))))
     stress["beta_neutral_off"] = view(again(head, "diagnostic", "beta-neutral off", s=dataclasses.replace(
         hs, portfolio=dataclasses.replace(hs.portfolio, beta_neutral=False))))
+    m = ctx.market
+    if m.half_spread_uncapped is not None:  # review I7: the 50 bp cap binds for half the pre-2001 trades
+        wide = dataclasses.replace(m, half_spread=np.minimum(m.half_spread_uncapped, np.float32(STRESS_SPREAD_CAP)))
+        stress["spread_cap_150bp"] = view(again(head, "diagnostic", "spread cap 150 bp", c=dataclasses.replace(
+            ctx, market=wide, market_id=f"{ctx.market_id}-cap150")))
+    if report_window is None and len(m.dates) and m.dates[0] < pd.Timestamp(HTB_UNTIL):
+        htb = htb_proxy(m, ctx.panel, until=HTB_UNTIL)
+        stress["htb_proxy_pre2002"] = view(again(head, "diagnostic", "hard-to-borrow proxy before Markit",
+                                                 c=dataclasses.replace(ctx, market=htb, market_id=f"{ctx.market_id}-htb")))
     for lo, hi in (SUB_PERIODS if report_window is None else ()):
         part = _slice(results[head], lo, hi)
         if part is not None:

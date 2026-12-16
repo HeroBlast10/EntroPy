@@ -53,7 +53,8 @@ def test_trials_then_evaluate_smoke(tmp_path: Path) -> None:
     assert {"ic_mean", "icir", "r2_oos", "ic_small", "decile_ew_mean_m", "decile_vw_sharpe", "ref_net_sharpe"} <= set(
         pred.columns) and set(pred.index) == {"L0", "L1", "L4"}
     stress = pd.read_csv(paths.results / "stress.csv")
-    assert {"cost_2x", "cost_3x", "delay_0d", "delay_5d", "large_mega", "beta_neutral_off"} <= set(stress["label"])
+    assert {"cost_2x", "cost_3x", "delay_0d", "delay_5d", "large_mega", "beta_neutral_off", "spread_cap_150bp",
+            "htb_proxy_pre2002"} <= set(stress["label"])  # review I7 diagnostics
     kinds = pd.read_csv(paths.log_path)["kind"].value_counts()
     assert kinds["trial"] == 6 and kinds["diagnostic"] >= 8
     assert dataclasses.is_dataclass(paths)

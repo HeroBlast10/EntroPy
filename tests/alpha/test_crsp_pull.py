@@ -59,3 +59,10 @@ def test_ff_already_decimal_left_alone(tmp_path: Path) -> None:
     monthly["rf"] = [0.004]
     d_path, _ = pull_ff(FakeSession({"daily": daily, "monthly": monthly}), tmp_path)
     assert pd.read_parquet(d_path)["mktrf"].iloc[0] == 0.01
+
+def test_exchange_history_query() -> None:
+    # Review I7: the NASDAQ volume adjustment needs each security's primary exchange over time.
+    from alpha.data.crsp import exchange_query
+
+    q = exchange_query()
+    assert "crsp.stksecurityinfohist" in q and "primaryexch" in q and "secinfostartdt" in q and "%s" in q
