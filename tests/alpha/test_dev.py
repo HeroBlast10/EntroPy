@@ -52,3 +52,12 @@ def test_trials_then_evaluate_smoke(tmp_path: Path) -> None:
     kinds = pd.read_csv(paths.log_path)["kind"].value_counts()
     assert kinds["trial"] == 6 and kinds["diagnostic"] >= 8
     assert dataclasses.is_dataclass(paths)
+
+
+def test_shard_selects_disjoint_slices() -> None:
+    from alpha.dev import shard_grid
+    from alpha.freeze import TRIAL_GRID
+
+    parts = [shard_grid(TRIAL_GRID, f"{i}/4") for i in range(4)]
+    assert sum(len(p) for p in parts) == len(TRIAL_GRID)
+    assert shard_grid(TRIAL_GRID, "") == list(TRIAL_GRID)

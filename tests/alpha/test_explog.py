@@ -46,3 +46,20 @@ def test_budget_exceeded_on_61st_distinct_trial(tmp_path: Path) -> None:
     log_run(p, kind="trial", rung="L4", config={"i": 3}, metrics={}, window="dev")  # re-run allowed
     log_run(p, kind="diagnostic", rung="L4", config={"i": 61}, metrics={}, window="dev")
     assert distinct_trials(p) == 60
+
+
+def _append_many(args: tuple[str, int]) -> None:
+    path, worker = args
+    for i in range(40):
+        log_run(Path(path), kind="diagnostic", rung="L1", config={"w": worker, "i": i}, metrics={"net_sharpe": 1.0},
+                window="dev", note="x" * 200)
+
+
+def test_concurrent_appends_stay_well_formed(tmp_path: Path) -> None:
+    from concurrent.futures import ProcessPoolExecutor
+
+    p = tmp_path / "log.csv"
+    with ProcessPoolExecutor(4) as pool:
+        list(pool.map(_append_many, [(str(p), w) for w in range(4)]))
+    log = read_log(p)
+    assert len(log) == 160 and log["config_hash"].nunique() == 160 and (log["note"] == "x" * 200).all()

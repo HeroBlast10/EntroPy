@@ -52,6 +52,14 @@ def trial_settings(base: Settings, trial: Mapping[str, Any]) -> Settings:
     return dataclasses.replace(base, rung=rung, target=str(trial["target"]), model=model, portfolio=portfolio)
 
 
+def shard_grid(grid: Sequence[Mapping[str, Any]], shard: str) -> list[Mapping[str, Any]]:
+    """Grid entries for shard ``"i/n"`` (every n-th entry from i); the whole grid when empty."""
+    if not shard:
+        return list(grid)
+    i, n = (int(x) for x in shard.split("/"))
+    return [g for k, g in enumerate(grid) if k % n == i]
+
+
 def preds_ready(pdir: Path, window: Sequence[int]) -> bool:
     return all((Path(pdir) / f"{y}.parquet").exists() for y in range(int(window[0]), int(window[1]) + 1))
 

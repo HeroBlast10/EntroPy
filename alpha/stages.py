@@ -141,11 +141,13 @@ def _backtest(settings: Settings) -> None:
 
 
 def _trials(settings: Settings) -> None:
-    from alpha.dev import trials_stage
+    from alpha.dev import shard_grid, trials_stage
+    from alpha.freeze import TRIAL_GRID
     from alpha.runs import load_context
 
     gate = make_gate(settings)
-    trials_stage(settings, gate, load_context(gate, market_path(gate).name))
+    grid = shard_grid(TRIAL_GRID, os.environ.get("ALPHA_SHARD", ""))
+    trials_stage(settings, gate, load_context(gate, market_path(gate).name), grid=grid)
 
 
 def _evaluate(settings: Settings) -> None:

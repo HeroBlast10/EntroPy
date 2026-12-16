@@ -7,12 +7,15 @@ existing trial (stresses, capacity, sub-periods) and never count.
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime as dt
 import json
 import logging
+import os
 import subprocess
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -40,6 +43,27 @@ def _git(*args: str) -> str | None:
     except OSError:
         return None
     return out.stdout.strip() if out.returncode == 0 else None
+
+
+@contextlib.contextmanager
+def _locked(path: Path, timeout: float = 120.0) -> Iterator[None]:
+    """Exclusive lock beside ``path`` (a create-exclusive lock file), so parallel runs append safely."""
+    lock = Path(str(path) + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"could not lock {lock} within {timeout:.0f}s") from None
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        os.close(fd)
+        os.remove(lock)
 
 
 def read_log(path: Path) -> pd.DataFrame:
@@ -70,11 +94,6 @@ def log_run(path: Path, *, kind: Literal["trial", "diagnostic"], rung: str, conf
         raise ValueError(f"kind must be 'trial' or 'diagnostic', got {kind!r}")
     path = Path(path)
     chash = config_hash(dict(config))
-    if kind == "trial":
-        seen = read_log(path)
-        known = set(seen.loc[seen["kind"] == "trial", "config_hash"])
-        if chash not in known and len(known) >= TRIAL_BUDGET:
-            raise BudgetExceeded(f"trial budget of {TRIAL_BUDGET} distinct configs is used up")
     sha = _git("rev-parse", "HEAD") or "unknown"
     status = _git("status", "--porcelain")
     row: dict[str, Any] = {
@@ -85,11 +104,17 @@ def log_run(path: Path, *, kind: Literal["trial", "diagnostic"], rung: str, conf
     }
     row.update({k: metrics.get(k, "") for k in METRIC_KEYS})
     path.parent.mkdir(parents=True, exist_ok=True)
-    new = not path.exists()
-    with path.open("a", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(LOG_COLUMNS), lineterminator="\n")
-        if new:
-            writer.writeheader()
-        writer.writerow(row)
+    with _locked(path):
+        if kind == "trial":
+            seen = read_log(path)
+            known = set(seen.loc[seen["kind"] == "trial", "config_hash"])
+            if chash not in known and len(known) >= TRIAL_BUDGET:
+                raise BudgetExceeded(f"trial budget of {TRIAL_BUDGET} distinct configs is used up")
+        new = not path.exists()
+        with path.open("a", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(LOG_COLUMNS), lineterminator="\n")
+            if new:
+                writer.writeheader()
+            writer.writerow(row)
     log.info("logged %s %s %s (%s)", kind, rung, chash, window)
     return chash
