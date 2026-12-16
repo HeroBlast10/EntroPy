@@ -128,8 +128,27 @@ def _backtest(settings: Settings) -> None:
     backtest_stage(settings, gate, market_path(gate).name)
 
 
-STAGES: dict[str, Callable[[Settings], None]] = {"pull": _pull, "panel": _panel, "market": _market,
-                                                 "train": _train, "reference": _reference, "backtest": _backtest}
+def _trials(settings: Settings) -> None:
+    from alpha.dev import trials_stage
+    from alpha.runs import load_context
+
+    gate = make_gate(settings)
+    trials_stage(settings, gate, load_context(gate, market_path(gate).name))
+
+
+def _evaluate(settings: Settings) -> None:
+    from alpha.dev import evaluate_stage
+    from alpha.runs import load_context
+    from alpha.themes import THEMES_PATH, load_themes
+
+    gate = make_gate(settings)
+    themes = load_themes() if THEMES_PATH.exists() else None
+    evaluate_stage(settings, gate, load_context(gate, market_path(gate).name), themes=themes)
+
+
+STAGES: dict[str, Callable[[Settings], None]] = {
+    "pull": _pull, "panel": _panel, "market": _market, "train": _train, "reference": _reference,
+    "backtest": _backtest, "trials": _trials, "evaluate": _evaluate}
 
 
 def run_stage(settings: Settings) -> None:

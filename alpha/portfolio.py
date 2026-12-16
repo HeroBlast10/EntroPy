@@ -111,8 +111,11 @@ def make_rebalancer(preds: pd.DataFrame, ctx: RunContext, settings: Settings, na
 def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float, window: tuple[int, int],
                  kind: Literal["trial", "diagnostic"], note: str = "", ctx: RunContext, lag: int = 1,
                  preds: pd.DataFrame | None = None, log_path: Path = LOG_PATH,
-                 runs_root: Path = RUNS_ROOT) -> RunResult:
-    """Backtest one configuration over holding years ``window`` and log it."""
+                 runs_root: Path = RUNS_ROOT, reuse: bool = False) -> RunResult:
+    """Backtest one configuration over holding years ``window`` and log it.
+
+    With ``reuse`` a finished run of the identical configuration is loaded instead (not re-logged).
+    """
     from alpha.runs import window_label
 
     lo, hi = window
@@ -125,6 +128,10 @@ def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float,
               "portfolio": dataclasses.asdict(pcfg), "costs": dataclasses.asdict(cost), "nav": nav,
               "size_groups": list(settings.universe.size_groups), "window": [lo, hi], "lag": lag}
     chash = config_hash(config)
+    run_dir = Path(runs_root) / f"{settings.rung}-{chash}"
+    if reuse and (run_dir / "summary.json").exists():
+        saved = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+        return RunResult(chash, pd.read_parquet(run_dir / "daily.parquet"), saved["summary"])
     records: list[dict[str, Any]] = []
     rebalance = make_rebalancer(preds, ctx, settings, nav, records)
     days = sorted(signal_map(ctx.market.dates, preds["eom"].unique()).values())
@@ -136,7 +143,6 @@ def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float,
         summary |= {"share_at_adv_cap": float(reb["share_at_adv_cap"].mean()),
                     "avg_ex_ante_vol": float(reb["ex_ante_vol"].mean()), "avg_names": float(reb["n_names"].mean()),
                     **{f"abs_style_{s}": float(reb[f"style_{s}"].abs().mean()) for s in STYLE_FACTORS}}
-    run_dir = Path(runs_root) / f"{settings.rung}-{chash}"
     write_parquet_atomic(daily, run_dir / "daily.parquet")
     write_parquet_atomic(reb, run_dir / "rebalances.parquet")
     (run_dir / "summary.json").write_text(json.dumps({"config": config, "summary": summary}, indent=2,

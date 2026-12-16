@@ -84,3 +84,13 @@ def test_capacity_turnover_falls_with_nav(tmp_path: Path) -> None:
                          runs_root=tmp_path / "runs")
         out[nav] = r.summary["ann_turnover"]
     assert out[5e9] < out[1e7]
+
+
+def test_run_strategy_reuse_skips_finished_runs(tmp_path: Path) -> None:
+    ctx, preds = _ctx()
+    kw: dict = {"nav": 1e8, "window": (2000, 2000), "kind": "trial", "ctx": ctx, "preds": preds,
+                "log_path": tmp_path / "log.csv", "runs_root": tmp_path / "runs"}
+    first = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), **kw)
+    again = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), reuse=True, **kw)
+    assert len(read_log(tmp_path / "log.csv")) == 1
+    assert again.summary["net_sharpe"] == first.summary["net_sharpe"] and len(again.daily) == len(first.daily)
