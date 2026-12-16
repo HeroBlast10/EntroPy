@@ -1,0 +1,86 @@
+"""Optimizer-driven strategy runner on a small synthetic universe."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from alpha.explog import read_log
+from alpha.market import Market
+from alpha.panel import STYLE_RAW
+from alpha.portfolio import RunContext, expected_alpha, make_rebalancer, run_strategy
+from alpha.protocol import Gate
+from alpha.risk import factor_returns
+from alpha.settings import Settings, SplitCfg
+
+N = 60
+
+
+def _ctx(seed: int = 0) -> tuple[RunContext, pd.DataFrame]:
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range("1999-11-01", "2001-01-31")
+    permnos = np.arange(1, N + 1, dtype="int64")
+    ret = rng.normal(0, 0.015, (len(dates), N))
+    full = np.ones(ret.shape, bool)
+    market = Market(dates=dates, permnos=permnos, ret=ret, adv_usd=np.full(ret.shape, 2e7, "float32"),
+                    sigma=np.full(ret.shape, 0.015, "float32"), half_spread=np.full(ret.shape, 5e-4, "float32"),
+                    borrow=np.full(ret.shape, 0.003, "float32"), tradable=full, terminal=~full, shortable=full)
+    eoms = pd.date_range("1999-11-30", "2000-12-31", freq="ME")
+    rows = []
+    for e in eoms:
+        rows.append(pd.DataFrame({"eom": e, "permno": permnos, "sector": np.array([10, 20, 30])[np.arange(N) % 3],
+                                  "me": rng.uniform(1e3, 1e4, N), "size_grp": "large",
+                                  **{f"raw_{c}": rng.normal(size=N) for c in STYLE_RAW}}))
+    panel = pd.concat(rows, ignore_index=True)
+    panel.loc[panel["permno"] == 7, "size_grp"] = np.where(panel.loc[panel["permno"] == 7, "eom"] >= "2000-03-31",
+                                                           "micro", "large")
+    preds = panel[["eom", "permno"]].assign(score=rng.normal(size=len(panel)), ic=0.04)
+    fret, resid = factor_returns(market, panel)
+    return RunContext(panel=panel, market=market, fret=fret, resid=resid), preds
+
+
+def _settings(**portfolio: float) -> Settings:
+    base = Settings(stage="backtest", rung="L1", splits=SplitCfg(dev_years=(2000, 2000)))
+    import dataclasses
+    return dataclasses.replace(base, portfolio=dataclasses.replace(base.portfolio, **portfolio))
+
+
+def test_expected_alpha_scaling() -> None:
+    a = expected_alpha(np.array([1.0, -2.0]), 0.2, np.array([1e-4, 4e-4]), (0.01, 0.10))
+    assert np.allclose(a, [0.10 * np.sqrt(21e-4), -2 * 0.10 * np.sqrt(84e-4)])
+
+
+def test_exit_forced_when_name_leaves_universe() -> None:
+    ctx, preds = _ctx()
+    records: list[dict] = []
+    rb = make_rebalancer(preds, ctx, _settings(), nav=1e8, records=records)
+    day = ctx.market.dates[ctx.market.dates <= pd.Timestamp("2000-03-31")][-1]
+    current = pd.Series(0.0, index=ctx.market.permnos)
+    current[7] = 0.01
+    w = rb(day, current)
+    assert abs(w.get(7, 0.0)) < 1e-9 and len(records) == 1 and "gamma" in records[0]
+
+
+def test_run_strategy_logs_once_per_config(tmp_path: Path) -> None:
+    ctx, preds = _ctx()
+    log = tmp_path / "log.csv"
+    kw: dict = {"nav": 1e8, "window": (2000, 2000), "kind": "trial", "ctx": ctx, "preds": preds,
+                "log_path": log, "runs_root": tmp_path / "runs"}
+    a = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), **kw)
+    b = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), **kw)
+    rows = read_log(log)
+    assert len(rows) == 2 and a.config_hash == b.config_hash and rows["config_hash"].nunique() == 1
+    assert (tmp_path / "runs" / f"L1-{a.config_hash}" / "rebalances.parquet").exists()
+    assert "share_at_adv_cap" in a.summary and abs(a.summary["avg_net_exposure"]) < 1e-3
+
+
+def test_capacity_turnover_falls_with_nav(tmp_path: Path) -> None:
+    ctx, preds = _ctx()
+    out = {}
+    for nav in (1e7, 5e9):
+        r = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), nav=nav, window=(2000, 2000),
+                         kind="diagnostic", ctx=ctx, preds=preds, log_path=tmp_path / "log.csv",
+                         runs_root=tmp_path / "runs")
+        out[nav] = r.summary["ann_turnover"]
+    assert out[5e9] < out[1e7]

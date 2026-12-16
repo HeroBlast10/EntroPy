@@ -7,14 +7,19 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
 
 from alpha.backtest import EngineCfg, run, signal_map
 from alpha.data.jkp import CHARS
 from alpha.data.store import DATA_ROOT, write_parquet_atomic
 from alpha.evaluation.metrics import predictive, summarize
 from alpha.explog import LOG_PATH, log_run
-from alpha.market import load_market
+from alpha.market import Market, load_market
 from alpha.panel import load_monthly
+from alpha.portfolio import RunContext, RunResult, run_strategy
 from alpha.protocol import Gate, config_hash
 from alpha.reference import decile_spread, make_reference_rebalancer
 from alpha.settings import ModelCfg, Settings
@@ -85,3 +90,42 @@ def reference_stage(settings: Settings, gate: Gate, market_file: str) -> None:
     log.info("%s reference: net SR %.2f gross SR %.2f; IC %.4f; decile EW mean %.4f/m (SR %.2f)",
              settings.rung, summary["net_sharpe"], summary["gross_sharpe"], pred_stats["ic_mean"],
              stats["decile_ew_mean_m"], stats["decile_ew_sharpe"])
+
+
+def risk_inputs(market: Market, panel: pd.DataFrame, gate: Gate) -> tuple[pd.DataFrame, np.ndarray]:
+    """Daily factor returns and residuals, computed once per gate and cached under data/alpha/panel."""
+    from alpha.risk import factor_returns
+
+    tag = "full" if gate.is_open else "dev"
+    fpath, rpath = DATA_ROOT / "panel" / f"fret_{tag}.parquet", DATA_ROOT / "panel" / f"resid_{tag}.npy"
+    if fpath.exists() and rpath.exists():
+        fret = pd.read_parquet(fpath)
+        resid = np.load(rpath)
+        if len(fret) == len(market.dates) and resid.shape == market.ret.shape:
+            return fret, resid
+    fret, resid = factor_returns(market, panel)
+    write_parquet_atomic(fret.reset_index(names="date"), fpath)
+    np.save(rpath, resid)
+    return fret, resid
+
+
+def load_context(gate: Gate, market_file: str) -> RunContext:
+    """Panel, market and risk inputs for the current gate."""
+    panel = load_monthly(gate)
+    market = load_market(DATA_ROOT / "panel" / market_file, gate)
+    fret, resid = risk_inputs(market, panel, gate)
+    if "date" in fret.columns:
+        fret = fret.set_index("date")
+    return RunContext(panel=panel, market=market, fret=fret, resid=resid)
+
+
+def rung_pred_dir(settings: Settings) -> Path:
+    """Prediction directory of the settings' rung (L0-L3: walk-forward caches)."""
+    return pred_dir(PRED_ROOT, settings.rung, model_for(settings), target_col(settings), CHARS)
+
+
+def backtest_stage(settings: Settings, gate: Gate, market_file: str) -> RunResult:
+    """One optimizer run over the DEV years at the settings' NAV, logged as a diagnostic."""
+    ctx = load_context(gate, market_file)
+    return run_strategy(rung_pred_dir(settings), settings, gate, nav=settings.portfolio.nav_usd,
+                        window=settings.splits.dev_years, kind="diagnostic", note="backtest stage", ctx=ctx)

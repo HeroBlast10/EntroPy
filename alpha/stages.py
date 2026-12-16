@@ -121,8 +121,15 @@ def _reference(settings: Settings) -> None:
     reference_stage(settings, gate, market_path(gate).name)
 
 
+def _backtest(settings: Settings) -> None:
+    from alpha.runs import backtest_stage
+
+    gate = make_gate(settings)
+    backtest_stage(settings, gate, market_path(gate).name)
+
+
 STAGES: dict[str, Callable[[Settings], None]] = {"pull": _pull, "panel": _panel, "market": _market,
-                                                 "train": _train, "reference": _reference}
+                                                 "train": _train, "reference": _reference, "backtest": _backtest}
 
 
 def run_stage(settings: Settings) -> None:
