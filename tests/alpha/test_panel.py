@@ -79,3 +79,8 @@ def test_load_monthly_clips_under_dev_gate(tmp_path: Path) -> None:
     path = tmp_path / "monthly.parquet"
     pd.DataFrame({"eom": pd.to_datetime(["2015-11-30", "2015-12-31"]), "v": [1, 2]}).to_parquet(path)
     assert load_monthly(Gate.dev(SplitCfg()), path)["v"].tolist() == [1]
+
+
+def test_universe_requires_a_crsp_permno() -> None:
+    df = _jkp(3).assign(permno=[1.0, np.nan, 3.0])
+    assert build_universe(df, UniverseCfg()).tolist() == [True, False, True]

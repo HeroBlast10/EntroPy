@@ -47,8 +47,9 @@ def gics_fallback(jkp: pd.DataFrame, gics_hist: pd.DataFrame) -> pd.Series:
 
 
 def build_universe(jkp: pd.DataFrame, cfg: UniverseCfg) -> pd.Series:
-    """Universe membership decided with time-t data only (size group, price, dollar volume)."""
-    return (jkp["size_grp"].isin(cfg.size_groups)
+    """Universe membership decided with time-t data only (CRSP-linked, size group, price, dollar volume)."""
+    has_permno = jkp["permno"].notna() if "permno" in jkp else pd.Series(True, index=jkp.index)
+    return (has_permno & jkp["size_grp"].isin(cfg.size_groups)
             & (pd.to_numeric(jkp["prc"], errors="coerce").abs() >= cfg.min_price)
             & (pd.to_numeric(jkp["dolvol_126d"], errors="coerce") >= cfg.min_dolvol_usd))
 
