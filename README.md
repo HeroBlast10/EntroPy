@@ -51,13 +51,23 @@ plan  ──► live/decisions/<asof>.json  ──► git commit/push  ──►
 - **Committed decisions:** each decision file carries a SHA-256 of its contents. `submit`
   refuses an uncommitted or edited file, and every order's `orderRef` is
   `entropy-<hash12>`.
+- **Plan guards:** `plan` refuses to run when the spec differs from the preregistered hash,
+  when the margin cushion is below 10%, or when the live NAV is 8% or more below its peak
+  (the spec's pause rule). It also refuses when the daily bar is still forming or is not the
+  week's final close.
 - **Pre-trade checks:** positions unchanged since `plan`, correct execution day, before the
   MOC cutoff (15:50 ET, 12:50 on early closes), order ≤ 15% NAV, name ≤ 10% NAV,
-  gross ≤ 170% NAV.
-- **Safe submission:** paper-only unless `--live`, all-or-nothing, and idempotent.
+  gross ≤ 170% NAV, and every order price within 1% of IBKR's last close.
+- **Safe submission:**
+  - paper-only unless `--live`;
+  - every symbol is checked with IBKR before any order is sent;
+  - at most one submission per execution day, enforced by both the ledger and IBKR's open
+    and executed `entropy-*` orders;
+  - an order IBKR rejects makes the command fail.
 - **Reconciliation:** the Flex Web Service statement is the record of fills, commissions, cash
   and NAV, kept in a SQLite ledger. Each rebalance reports fill vs official close (bps) and
-  commission vs model.
+  commission vs model. A daily shadow backtest of the live period (live minus model NAV,
+  decomposed) is not built yet.
 
 ## Layout
 
@@ -70,7 +80,7 @@ entropy/
   backtest.py        daily share/cash ledger, t+1 close execution
   evaluation.py      Sharpe SE, Newey-West t, deflated Sharpe, HAC attribution
   research.py        the preregistered run and its hash checks
-  data/              CRSP (research), IVV universe + IBKR bars (live), XNYS calendar, Panel
+  data/              WRDS download + CRSP loaders (research), IVV universe + IBKR bars (live), XNYS calendar, Panel
   live/              decisions and checks, broker guard, Flex, ledger, reconcile, weekly pipeline
 research/            preregistration, deviations, committed result summaries, estimator-noise appendix
 live/                committed decision files and reconcile tables
