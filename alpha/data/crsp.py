@@ -22,7 +22,7 @@ def crsp_daily_query(year: int) -> str:
     year = int(year)
     return ("SELECT permno, dlycaldt AS date, cusip, dlyret AS ret, dlyprc AS prc, dlyclose AS close, "
             "dlyhigh AS high, dlylow AS low, dlybid AS bid, dlyask AS ask, dlyvol AS vol, shrout, "
-            "dlydelflg, tradingstatusflg FROM crsp.dsf_v2 WHERE permno = ANY(%s) "
+            "dlyfacprc AS facprc, dlydelflg, tradingstatusflg FROM crsp.dsf_v2 WHERE permno = ANY(%s) "
             f"AND dlycaldt >= '{year}-01-01' AND dlycaldt < '{year + 1}-01-01'")
 
 
@@ -43,7 +43,7 @@ def pull_crsp_daily(session: Any, root: Path, by_year: Mapping[int, Sequence[int
 
     def fetch(year: int) -> pd.DataFrame:
         frame = session.query(crsp_daily_query(year), (list(by_year[year]),), date_cols=["date"])
-        for col in ("ret", "prc", "close", "high", "low", "bid", "ask", "vol", "shrout"):
+        for col in ("ret", "prc", "close", "high", "low", "bid", "ask", "vol", "shrout", "facprc"):
             frame[col] = pd.to_numeric(frame[col], errors="coerce")
         return frame
 

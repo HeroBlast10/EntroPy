@@ -34,7 +34,7 @@ def test_permnos_by_year_covers_neighbours() -> None:
 def test_crsp_query_has_delist_flag() -> None:
     sql = crsp_daily_query(1999)
     for col in ("dlydelflg", "tradingstatusflg", "dlyret", "dlyhigh", "dlylow", "dlyclose", "dlybid",
-                "dlyask", "dlyvol", "shrout", "cusip"):
+                "dlyask", "dlyvol", "shrout", "cusip", "dlyfacprc"):
         assert col in sql
     assert "permno = ANY(%s)" in sql and "'1999-01-01'" in sql and "'2000-01-01'" in sql
 
