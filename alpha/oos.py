@@ -7,7 +7,6 @@ published once; a re-run must reproduce them byte for byte, otherwise it is refu
 """
 from __future__ import annotations
 
-import filecmp
 import json
 import logging
 import shutil
@@ -47,7 +46,8 @@ def publish(staging: Path, final: Path) -> None:
         return
     new = sorted(p.relative_to(staging) for p in staging.rglob("*") if p.is_file())
     old = sorted(p.relative_to(final) for p in final.rglob("*") if p.is_file())
-    changed = [str(p) for p in new if p not in old or not filecmp.cmp(staging / p, final / p, shallow=False)]
+    # Compare bytes directly: filecmp caches by (path, size, mtime) and can miss same-size rewrites.
+    changed = [str(p) for p in new if p not in old or (staging / p).read_bytes() != (final / p).read_bytes()]
     if changed or new != old:
         raise RuntimeError(f"published outputs in {final} differ from this re-run: {changed or 'file set'}")
     shutil.rmtree(staging)
