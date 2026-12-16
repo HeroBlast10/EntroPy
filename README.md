@@ -98,10 +98,10 @@ uv run python -m entropy research           # refuses to run if the spec or code
 
 ## History
 
-v1 was a broad factor-research platform with an ETF paper pilot. It is preserved at tag
-`v1.0-research-freeze-r3`; its estimator-noise simulation is kept as
-[an appendix](research/appendix_estimator_noise/ESTIMATOR_NOISE.md). v2 replaces it with
-the single strategy above in about 3.2k lines of Python, including tests (v1 had 43.7k).
+v1 was a broad factor-research platform with an ETF paper pilot. It remains in this
+repository's history (`main` at `3a5dc19`). Its estimator-noise simulation is kept as
+[an appendix](research/appendix_estimator_noise/ESTIMATOR_NOISE.md). v2 replaces it with the
+single strategy above in about 3.7k lines of Python, including tests (v1 had 43k).
 
 ## License
 
