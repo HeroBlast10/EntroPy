@@ -126,17 +126,19 @@ def reference_stage(settings: Settings, gate: Gate, market_file: str) -> None:
              stats["decile_ew_mean_m"], stats["decile_ew_sharpe"])
 
 
-def risk_inputs(market: Market, panel: pd.DataFrame, gate: Gate) -> tuple[pd.DataFrame, np.ndarray]:
-    """Daily factor returns and residuals, computed once per gate and cached under data/alpha/panel."""
+def risk_inputs(market: Market, panel: pd.DataFrame, gate: Gate,
+                cache_dir: Path = DATA_ROOT / "panel") -> tuple[pd.DataFrame, np.ndarray]:
+    """Daily factor returns and residuals, cached under a key of the panel and market they came from."""
     from alpha.risk import factor_returns
 
-    tag = "full" if gate.is_open else "dev"
-    fpath, rpath = DATA_ROOT / "panel" / f"fret_{tag}.parquet", DATA_ROOT / "panel" / f"resid_{tag}.npy"
+    key = config_hash({
+        "open": gate.is_open, "rows": len(panel), "me": float(panel["me"].sum()),
+        "eoms": [str(panel["eom"].min()), str(panel["eom"].max())], "days": len(market.dates),
+        "last_day": str(market.dates.max()), "permnos": int(market.permnos.sum()),
+        "ret": float(np.nansum(market.ret[:: max(len(market.dates) // 50, 1)]))})
+    fpath, rpath = Path(cache_dir) / f"fret_{key}.parquet", Path(cache_dir) / f"resid_{key}.npy"
     if fpath.exists() and rpath.exists():
-        fret = pd.read_parquet(fpath)
-        resid = np.load(rpath)
-        if len(fret) == len(market.dates) and resid.shape == market.ret.shape:
-            return fret, resid
+        return pd.read_parquet(fpath).set_index("date"), np.load(rpath)
     fret, resid = factor_returns(market, panel)
     write_parquet_atomic(fret.reset_index(names="date"), fpath)
     np.save(rpath, resid)
@@ -145,12 +147,15 @@ def risk_inputs(market: Market, panel: pd.DataFrame, gate: Gate) -> tuple[pd.Dat
 
 def load_context(gate: Gate, market_file: str) -> RunContext:
     """Panel, market and risk inputs for the current gate."""
+    from alpha.protocol import file_sha256
+
+    path = DATA_ROOT / "panel" / market_file
     panel = load_monthly(gate)
-    market = load_market(DATA_ROOT / "panel" / market_file, gate)
+    market = load_market(path, gate)
     fret, resid = risk_inputs(market, panel, gate)
     if "date" in fret.columns:
         fret = fret.set_index("date")
-    return RunContext(panel=panel, market=market, fret=fret, resid=resid)
+    return RunContext(panel=panel, market=market, fret=fret, resid=resid, market_id=file_sha256(path)[:12])
 
 
 def l4_dir(settings: Settings) -> Path:

@@ -42,6 +42,7 @@ class RunContext:
     market: Market
     fret: pd.DataFrame
     resid: np.ndarray
+    market_id: str = ""  # identity of the market arrays; part of every run's config hash
 
 
 @dataclass(frozen=True, eq=False)
@@ -128,7 +129,8 @@ def run_strategy(preds_dir: Path, settings: Settings, gate: Gate, *, nav: float,
     cost = settings.costs
     config = {"rung": settings.rung, "preds": Path(preds_dir).name, "target": settings.target,
               "portfolio": dataclasses.asdict(pcfg), "costs": dataclasses.asdict(cost), "nav": nav,
-              "size_groups": list(settings.universe.size_groups), "window": [lo, hi], "lag": lag}
+              "size_groups": list(settings.universe.size_groups), "window": [lo, hi], "lag": lag,
+              "market": ctx.market_id}
     chash = config_hash(config)
     run_dir = Path(runs_root) / f"{settings.rung}-{chash}"
     if reuse and (run_dir / "summary.json").exists():

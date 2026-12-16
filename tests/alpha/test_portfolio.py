@@ -108,3 +108,13 @@ def test_rebalancer_trades_only_the_trading_universe() -> None:
     assert abs(w.get(9, 0.0)) < 1e-12 and (w.abs() > 1e-6).sum() > 10
     ref = make_reference_rebalancer(preds, panel, {day: pd.Timestamp("2000-03-31")})(day, current)
     assert abs(ref.get(9, 0.0)) < 1e-12
+
+
+def test_reuse_is_keyed_by_market_version(tmp_path: Path) -> None:
+    ctx, preds = _ctx()
+    kw: dict = {"nav": 1e8, "window": (2000, 2000), "kind": "trial", "preds": preds,
+                "log_path": tmp_path / "log.csv", "runs_root": tmp_path / "runs", "reuse": True}
+    a = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), ctx=ctx, **kw)
+    newer = RunContext(panel=ctx.panel, market=ctx.market, fret=ctx.fret, resid=ctx.resid, market_id="v2")
+    b = run_strategy(tmp_path / "L1-abc", _settings(), Gate.dev(SplitCfg()), ctx=newer, **kw)
+    assert a.config_hash != b.config_hash
