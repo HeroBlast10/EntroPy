@@ -50,9 +50,35 @@ def target_col(settings: Settings) -> str:
     return f"target_{settings.target}"
 
 
+COMPONENTS = {"L1": "ridge", "L2": "lgbm", "L3": "mlp"}
+
+
+def model_cfg(name: str) -> ModelCfg:
+    """A model group from ``conf/alpha/model/<name>.yaml``."""
+    from omegaconf import OmegaConf
+
+    from alpha.settings import CONF_DIR
+
+    raw = OmegaConf.to_container(OmegaConf.load(CONF_DIR / "model" / f"{name}.yaml"), resolve=True)
+    assert isinstance(raw, dict)
+    return ModelCfg(name=str(raw["name"]), grid=tuple(dict(g) for g in raw.get("grid") or []),
+                    fixed=dict(raw.get("fixed") or {}))
+
+
+def component_dirs(settings: Settings) -> list[Path]:
+    """Walk-forward caches of L1-L3 for the settings' target (the L4 ensemble's inputs)."""
+    return [pred_dir(PRED_ROOT, rung, model_cfg(name), target_col(settings), CHARS)
+            for rung, name in COMPONENTS.items()]
+
+
 def train_stage(settings: Settings, gate: Gate) -> None:
     """Walk-forward for one rung over the DEV years (TEST years only through the TEST stage)."""
     lo, hi = settings.splits.dev_years
+    if settings.rung == "L4":
+        from alpha.models.ensemble import combine
+
+        log.info("ensemble cached in %s", combine(component_dirs(settings), range(lo, hi + 1), gate, PRED_ROOT))
+        return
     out = walk_forward(load_monthly(gate), rung=settings.rung, model=model_for(settings),
                        target_col=target_col(settings), years=range(lo, hi + 1), features=CHARS,
                        out_root=PRED_ROOT, gate=gate)
@@ -120,7 +146,12 @@ def load_context(gate: Gate, market_file: str) -> RunContext:
 
 
 def rung_pred_dir(settings: Settings) -> Path:
-    """Prediction directory of the settings' rung (L0-L3: walk-forward caches)."""
+    """Prediction directory of the settings' rung (L0-L3 walk-forward caches, L4 ensemble)."""
+    if settings.rung == "L4":
+        from alpha.protocol import config_hash as _h
+
+        names = [d.name for d in component_dirs(settings)]
+        return PRED_ROOT / f"L4-{_h({'rung': 'L4', 'components': names})}"
     return pred_dir(PRED_ROOT, settings.rung, model_for(settings), target_col(settings), CHARS)
 
 
