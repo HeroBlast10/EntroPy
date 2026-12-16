@@ -70,7 +70,25 @@ def _pull(settings: Settings) -> None:
     log.info("pull %s done: %s", settings.source, result)
 
 
-STAGES: dict[str, Callable[[Settings], None]] = {"pull": _pull}
+def _panel(settings: Settings) -> None:
+    """Build ``data/alpha/panel/monthly.parquet`` (all years; loaders apply the gate)."""
+    from alpha.data.store import write_parquet_atomic
+    from alpha.panel import PANEL_PATH, build_monthly_panel
+
+    jkp = pd.read_parquet(DATA_ROOT / "raw" / "jkp_us.parquet")
+    hist_path = DATA_ROOT / "raw" / "gics_hist.parquet"
+    hist = pd.read_parquet(hist_path) if hist_path.exists() else None
+    panel = build_monthly_panel(jkp, settings.universe, hist)
+    info = write_parquet_atomic(panel, PANEL_PATH)
+    counts = panel.groupby("eom").size().rename("rows")
+    counts.to_csv(PANEL_PATH.parent / "coverage.csv")
+    early = counts[counts.index >= "1972-01-01"]
+    log.info("panel: %d rows, sha %s; rows at 2015-12: %d; min rows/month since 1972: %d; sector -1 share: %.4f",
+             info["rows"], info["sha256"][:12], int(counts.get(pd.Timestamp("2015-12-31"), 0)),
+             int(early.min()), float((panel["sector"] == -1).mean()))
+
+
+STAGES: dict[str, Callable[[Settings], None]] = {"pull": _pull, "panel": _panel}
 
 
 def run_stage(settings: Settings) -> None:
