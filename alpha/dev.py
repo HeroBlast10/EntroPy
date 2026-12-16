@@ -95,8 +95,8 @@ def _trial_matrix(log_df: pd.DataFrame, runs_root: Path) -> pd.DataFrame:
 
 
 def importance_by_year(ctx: RunContext, selected: Mapping[str, Mapping[str, Any]], settings: Settings,
-                       themes: Mapping[str, Sequence[str]],
-                       pred_dir_for: Callable[[Settings], Path]) -> dict[str, pd.DataFrame]:
+                       themes: Mapping[str, Sequence[str]], pred_dir_for: Callable[[Settings], Path],
+                       years: tuple[int, int] | None = None) -> dict[str, pd.DataFrame]:
     """TreeSHAP (L2) and permutation (L3) importance by theme for every fold with a saved model."""
     from alpha.data.jkp import CHARS
     from alpha.evaluation.importance import permutation_by_theme, shap_by_theme
@@ -111,7 +111,7 @@ def importance_by_year(ctx: RunContext, selected: Mapping[str, Mapping[str, Any]
         s = trial_settings(settings, {**selected[rung], "rung": rung})
         pdir, target = pred_dir_for(s), f"target_{s.target}"
         rows = {}
-        lo, hi = selected[rung]["config"]["window"]
+        lo, hi = years or selected[rung]["config"]["window"]
         panel = ctx.panel[ctx.panel[target].notna()]
         for fold in make_folds(range(int(lo), int(hi) + 1)):
             model_file = next(iter(Path(pdir).glob(f"model_{fold.year}.*")), None)
@@ -126,35 +126,52 @@ def importance_by_year(ctx: RunContext, selected: Mapping[str, Mapping[str, Any]
 
 def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPaths = DevPaths(),
                    pred_dir_for: Callable[[Settings], Path] = rung_pred_dir,
-                   themes: Mapping[str, Sequence[str]] | None = None) -> dict[str, Any]:
-    """Diagnostics for each rung's selected trial; writes tables, figures and dev_summary.json."""
+                   themes: Mapping[str, Sequence[str]] | None = None, *,
+                   selected: Mapping[str, Mapping[str, Any]] | None = None, extend_to: int | None = None,
+                   report_window: tuple[int, int] | None = None,
+                   selected_kind: Literal["trial", "diagnostic"] = "trial") -> dict[str, Any]:
+    """Diagnostics for each rung's selected (or frozen) configuration; writes tables, figures and a summary.
+
+    DEV: selections come from the log and metrics cover each config's own window. TEST: pass the
+    frozen ``selected``, ``extend_to`` (last holding year), ``report_window`` (metrics window) and
+    ``selected_kind="diagnostic"`` so nothing counts as a trial.
+    """
     log_df = read_log(paths.log_path)
-    selected = select_frozen(log_df)
+    selected = dict(selected) if selected is not None else select_frozen(log_df)
     if not selected:
         raise RuntimeError("no DEV trials in the log; run stage=trials first")
+
     def again(rung: str, kind: Literal["trial", "diagnostic"], note: str, s: Settings | None = None,
               nav: float = SELECT_NAV, lag: int = 1) -> RunResult:
         sel = selected[rung]
         base = s or trial_settings(settings, {**sel, "rung": rung})
         lo, hi = sel["config"]["window"]
+        hi = extend_to or hi
         return run_strategy(pred_dir_for(base), base, gate, nav=nav, window=(int(lo), int(hi)), kind=kind, note=note,
                             ctx=ctx, lag=lag, log_path=paths.log_path, runs_root=paths.runs_root, reuse=True)
 
-    results = {r: again(r, "trial", "selected") for r in ORDER if r in selected}
+    def view(r: RunResult) -> RunResult:
+        if report_window is None:
+            return r
+        part = _slice(r, *report_window)
+        return part if part is not None else r
+
+    full = {r: again(r, selected_kind, "selected") for r in ORDER if r in selected}
+    results = {r: view(res) for r, res in full.items()}
     head = "L4" if "L4" in results else list(results)[-1]
     hs = trial_settings(settings, {**selected[head], "rung": head})
-    capacity = {nav: again(head, "diagnostic", f"capacity {nav:.0e}", nav=nav) for nav in settings.eval.capacity_navs}
+    capacity = {nav: view(again(head, "diagnostic", f"capacity {nav:.0e}", nav=nav)) for nav in settings.eval.capacity_navs}
     stress: dict[str, RunResult] = {}
     for mult in (m for m in settings.eval.cost_stress if m != 1.0):
         s2 = dataclasses.replace(hs, costs=dataclasses.replace(hs.costs, multiplier=mult))
-        stress[f"cost_{mult:g}x"] = again(head, "diagnostic", f"cost x{mult:g}", s=s2)
+        stress[f"cost_{mult:g}x"] = view(again(head, "diagnostic", f"cost x{mult:g}", s=s2))
     for lag in (d for d in settings.eval.delays if d != 1):
-        stress[f"delay_{lag}d"] = again(head, "diagnostic", f"delay {lag}d", lag=lag)
-    stress["large_mega"] = again(head, "diagnostic", "large+mega only", s=dataclasses.replace(
-        hs, universe=dataclasses.replace(hs.universe, size_groups=("large", "mega"))))
-    stress["beta_neutral_off"] = again(head, "diagnostic", "beta-neutral off", s=dataclasses.replace(
-        hs, portfolio=dataclasses.replace(hs.portfolio, beta_neutral=False)))
-    for lo, hi in SUB_PERIODS:
+        stress[f"delay_{lag}d"] = view(again(head, "diagnostic", f"delay {lag}d", lag=lag))
+    stress["large_mega"] = view(again(head, "diagnostic", "large+mega only", s=dataclasses.replace(
+        hs, universe=dataclasses.replace(hs.universe, size_groups=("large", "mega")))))
+    stress["beta_neutral_off"] = view(again(head, "diagnostic", "beta-neutral off", s=dataclasses.replace(
+        hs, portfolio=dataclasses.replace(hs.portfolio, beta_neutral=False))))
+    for lo, hi in (SUB_PERIODS if report_window is None else ()):
         part = _slice(results[head], lo, hi)
         if part is not None:
             stress[f"sub_{lo}_{hi}"] = part
@@ -164,14 +181,18 @@ def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPa
     for prev, cur in pairwise(present):
         ladder_tests[f"{cur}_vs_{prev}"] = paired_block_bootstrap(
             _series(results[cur]), _series(results[prev]), settings.eval.bootstrap_block, settings.eval.bootstrap_n)
-    matrix = _trial_matrix(log_df, paths.runs_root)
     trial_sr = log_df[log_df["kind"] == "trial"].drop_duplicates("config_hash")["net_sharpe"].astype(float).tolist()
+    pbo: dict[str, Any] = {"pbo": float("nan")}
+    if report_window is None:
+        matrix = _trial_matrix(log_df, paths.runs_root)
+        if matrix.shape[1] > 1:
+            pbo = pbo_cscv(matrix, settings.eval.pbo_slices)
     summary: dict[str, Any] = {
         "selected": {r: {k: v for k, v in sel.items() if k != "config"} for r, sel in selected.items()},
-        "headline": head, "n_trials": len(trial_sr),
-        "dsr": deflated_sharpe_ratio(_series(results[head]), trial_sr),
-        "pbo": pbo_cscv(matrix, settings.eval.pbo_slices) if matrix.shape[1] > 1 else {"pbo": float("nan")},
-        "bootstrap_ladder": ladder_tests,
+        "headline": head, "n_trials": len(trial_sr), "report_window": report_window,
+        "rung_summaries": {r: res.summary for r, res in results.items()},
+        "dsr": deflated_sharpe_ratio(_series(results[head]), trial_sr or [0.0]),
+        "pbo": pbo, "bootstrap_ladder": ladder_tests,
     }
     if Path(paths.ff_daily).exists():
         ff = pd.read_parquet(paths.ff_daily)
@@ -185,7 +206,7 @@ def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPa
         theme_loadings = pd.Series({t: att.get(f"beta_{t}", float("nan")) for t in themes})
 
     out = Path(paths.results)
-    importance = importance_by_year(ctx, selected, settings, themes, pred_dir_for) if themes else {}
+    importance = importance_by_year(ctx, selected, settings, themes, pred_dir_for, report_window) if themes else {}
     out.mkdir(parents=True, exist_ok=True)
     for rung, table in importance.items():
         table.to_csv(out / f"importance_{rung}.csv", lineterminator="\n")
@@ -195,12 +216,12 @@ def evaluate_stage(settings: Settings, gate: Gate, ctx: RunContext, paths: DevPa
     ladder["ci_high"] = ladder["net_sharpe"] + 1.96 * ladder["sharpe_se"]
     fig_ladder(ladder, out / "fig_ladder.png")
     fig_capacity(pd.read_csv(out / "capacity.csv"), out / "fig_capacity.png")
-    fig_pnl({r: res.daily for r, res in results.items()}, pd.Timestamp(settings.splits.dev_last_day),
+    fig_pnl({r: res.daily for r, res in full.items()}, pd.Timestamp(settings.splits.dev_last_day),
             out / "fig_pnl.png", headline=head)
     shap = importance.get("L2")
     if shap is not None and theme_loadings is not None:
         fig_themes(shap, theme_loadings, out / "fig_themes.png")
-    (out / "dev_summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
-    log.info("DEV: headline %s net SR %.2f, DSR %.3f, PBO %s over %d trials", head,
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
+    log.info("%s: headline %s net SR %.2f, DSR %.3f, PBO %s over %d trials", out.name, head,
              results[head].summary["net_sharpe"], summary["dsr"]["dsr"], summary["pbo"].get("pbo"), len(trial_sr))
     return summary

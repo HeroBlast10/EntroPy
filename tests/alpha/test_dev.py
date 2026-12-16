@@ -45,7 +45,7 @@ def test_trials_then_evaluate_smoke(tmp_path: Path) -> None:
     log.to_csv(paths.log_path, index=False, lineterminator="\n")
     summary = evaluate_stage(base, gate, ctx, paths, pred_dir_for)
     assert summary["headline"] == "L4" and summary["n_trials"] == 6 and "L4_vs_L1" in summary["bootstrap_ladder"]
-    for name in ("ladder.csv", "capacity.csv", "stress.csv", "fig_ladder.png", "fig_pnl.png", "dev_summary.json"):
+    for name in ("ladder.csv", "capacity.csv", "stress.csv", "fig_ladder.png", "fig_pnl.png", "summary.json"):
         assert (paths.results / name).exists(), name
     stress = pd.read_csv(paths.results / "stress.csv")
     assert {"cost_2x", "cost_3x", "delay_0d", "delay_5d", "large_mega", "beta_neutral_off"} <= set(stress["label"])

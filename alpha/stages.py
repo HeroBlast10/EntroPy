@@ -48,6 +48,17 @@ def _pull_alt(session: object) -> list[Path]:
     return paths
 
 
+def _pull_intl(session: object, settings: Settings) -> Path:
+    """Holdout markets (protocol list); refused until the TEST unlock."""
+    import json
+
+    from alpha.data import jkp
+
+    countries = json.loads(Path("research/alpha/protocol.json").read_text(encoding="utf-8"))["holdout_countries"]
+    make_gate(settings).check_countries(countries)
+    return jkp.pull_jkp(session, DATA_ROOT, countries=countries, years=range(1993, 2026), name="jkp_intl")
+
+
 def _pull(settings: Settings) -> None:
     from alpha.data import crsp, jkp
 
@@ -58,6 +69,7 @@ def _pull(settings: Settings) -> None:
         "ff": lambda s: crsp.pull_ff(s, DATA_ROOT),
         "gics": lambda s: crsp.pull_gics_hist(s, DATA_ROOT),
         "alt": _pull_alt,
+        "jkp_intl": lambda s: _pull_intl(s, settings),
     }
     if settings.source not in sources:
         raise ValueError(f"unknown pull source {settings.source!r}; choose from {sorted(sources)}")
@@ -146,9 +158,22 @@ def _evaluate(settings: Settings) -> None:
     evaluate_stage(settings, gate, load_context(gate, market_path(gate).name), themes=themes)
 
 
+def _test(settings: Settings) -> None:
+    from alpha.oos import run_test
+
+    gate = make_gate(settings)
+    run_test(settings, gate, market_path(gate).name)
+
+
+def _holdout(settings: Settings) -> None:
+    from alpha.oos import holdout_stage
+
+    holdout_stage(settings, make_gate(settings))
+
+
 STAGES: dict[str, Callable[[Settings], None]] = {
     "pull": _pull, "panel": _panel, "market": _market, "train": _train, "reference": _reference,
-    "backtest": _backtest, "trials": _trials, "evaluate": _evaluate}
+    "backtest": _backtest, "trials": _trials, "evaluate": _evaluate, "test": _test, "holdout": _holdout}
 
 
 def run_stage(settings: Settings) -> None:
