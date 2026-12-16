@@ -30,6 +30,23 @@ def make_gate(settings: Settings) -> Gate:
     return Gate.unlocked(settings.splits, token, FREEZE_PATH, CODE_ROOTS)
 
 
+def _pull_alt(session: object) -> list[Path]:
+    """TAQ, Markit, IBES and OptionMetrics for every PERMNO with a JKP row since 2001."""
+    from alpha.data import alt_pull, crsp
+
+    jkp = pd.read_parquet(DATA_ROOT / "raw" / "jkp_us.parquet", columns=["permno", "eom"])
+    recent = jkp[pd.to_datetime(jkp["eom"]).dt.year >= 2001]
+    permnos = sorted(int(p) for p in recent["permno"].dropna().unique())
+    daily = pd.read_parquet(DATA_ROOT / "raw" / "crsp_daily.parquet", columns=["permno", "date", "cusip"])
+    cmap = alt_pull.cusip_map(daily)
+    cusips = {int(y): sorted(g["cusip8"].unique()) for y, g in cmap.groupby(cmap["month"].dt.year)}
+    paths = [alt_pull.pull_taq_monthly(session, DATA_ROOT, crsp.permnos_by_year(recent, first=2003)),
+             alt_pull.pull_markit_monthly(session, DATA_ROOT, cusips)]
+    paths += alt_pull.pull_ibes(session, DATA_ROOT, permnos)
+    paths += alt_pull.pull_optionm(session, DATA_ROOT, permnos)
+    return paths
+
+
 def _pull(settings: Settings) -> None:
     from alpha.data import crsp, jkp
 
@@ -39,6 +56,7 @@ def _pull(settings: Settings) -> None:
             pd.read_parquet(DATA_ROOT / "raw" / "jkp_us.parquet", columns=["permno", "eom"]))),
         "ff": lambda s: crsp.pull_ff(s, DATA_ROOT),
         "gics": lambda s: crsp.pull_gics_hist(s, DATA_ROOT),
+        "alt": _pull_alt,
     }
     if settings.source not in sources:
         raise ValueError(f"unknown pull source {settings.source!r}; choose from {sorted(sources)}")
